@@ -1,0 +1,19 @@
+# Copie este arquivo para .dev.vars para desenvolvimento local com `npm run dev`
+# Em produção, configure via: npx wrangler secret put NOME_DA_VARIAVEL
+
+ADMIN_EMAIL=admin@example.com
+ADMIN_PASSWORD=TroqueEstaSenhaForte!2026
+SESSION_SECRET=gere-uma-chave-aleatoria-com-32-ou-mais-caracteres
+HIVE_BRIDGE_TOKEN=gere-um-token-secreto-para-os-bridges-local-e-vps
+
+# 2FA por E-mail (Resend - tier gratuito: 3.000 e-mails/mês)
+# Crie sua chave em https://resend.com/api-keys
+RESEND_API_KEY=
+EMAIL_FROM=OpenBot Colmeia <onboarding@resend.dev>
+
+# Opcional: webhook SMTP próprio caso prefira enviar por outro servidor
+EMAIL_WEBHOOK_URL=
+EMAIL_WEBHOOK_TOKEN=
+
+# Apenas para testes locais antes de configurar o RESEND_API_KEY (NUNCA use true em produção)
+DEV_OTP_PREVIEW=true

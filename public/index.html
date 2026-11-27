@@ -1,0 +1,1539 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Colmeia Office — Escritório 3D de Agentes</title>
+  <meta name="theme-color" content="#111113">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Colmeia">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <link rel="stylesheet" href="./css/colmeia.css?v=20261127m">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "./vendor/three/build/three.module.js",
+      "three/addons/": "./vendor/three/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body class="mob-view-map">
+  <!-- Conjunto único de ícones de traço (SVG sprite) -->
+  <svg aria-hidden="true" focusable="false" style="position:absolute; width:0; height:0; overflow:hidden;">
+    <defs>
+      <symbol id="i-hive" viewBox="0 0 24 24"><path d="m12 2 4.3 2.5v5L12 12 7.7 9.5v-5L12 2ZM7.7 9.5l4.3 2.5v5l-4.3 2.5L3.4 17v-5l4.3-2.5ZM16.3 9.5l4.3 2.5v5l-4.3 2.5L12 17v-5l4.3-2.5Z"/></symbol>
+      <symbol id="i-hex" viewBox="0 0 24 24"><path d="M12 2.5 20.2 7.25v9.5L12 21.5 3.8 16.75v-9.5L12 2.5Z"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="5.8"/><path d="m15.1 15.1 4.2 4.2"/></symbol>
+      <symbol id="i-frame" viewBox="0 0 24 24"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4"/><circle cx="12" cy="12" r="2.2"/></symbol>
+      <symbol id="i-move" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></symbol>
+      <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0 0 18h1.5a2.5 2.5 0 0 0 0-5H13a2 2 0 0 1 0-4h4a4 4 0 0 0 4-4c0-2.76-4.03-5-9-5Z"/><circle cx="7.5" cy="10.5" r="1"/><circle cx="10.5" cy="7.5" r="1"/><circle cx="15" cy="7.5" r="1"/></symbol>
+      <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></symbol>
+      <symbol id="i-more" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18" cy="12" r="1.4"/></symbol>
+      <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5 8.6 8.6 0 0 1-3.8-.9L3 21l1.9-5.3A8.5 8.5 0 1 1 21 11.5Z"/></symbol>
+      <symbol id="i-flow" viewBox="0 0 24 24"><path d="M5 6h14M5 12h9M5 18h12"/><circle cx="18" cy="12" r="2.2"/></symbol>
+      <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></symbol>
+      <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/></symbol>
+      <symbol id="i-send" viewBox="0 0 24 24"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7Z"/></symbol>
+      <symbol id="i-crown" viewBox="0 0 24 24"><path d="M3 18h18l-1.5-10-4.5 4-3-6-3 6-4.5-4L3 18Z"/><path d="M5 21h14"/></symbol>
+      <symbol id="i-archive" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M10 12h4"/></symbol>
+      <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="m12 3 1.8 4.8L18.5 9.5l-4.7 1.7L12 16l-1.8-4.8L5.5 9.5l4.7-1.7L12 3Z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15Z"/></symbol>
+      <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 0 4 22V5.5Z"/><path d="M8 7h8M8 11h6"/></symbol>
+      <symbol id="i-rotate" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></symbol>
+      <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9L12 3Z"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+      <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+      <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></symbol>
+      <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 4.5-9 4.5-9-4.5L12 3ZM3 12l9 4.5 9-4.5M3 16.5 12 21l9-4.5"/></symbol>
+      <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+      <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></symbol>
+      <symbol id="i-paperclip" viewBox="0 0 24 24"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></symbol>
+      <symbol id="i-zoom-in" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35M11 8v6M8 11h6"/></symbol>
+      <symbol id="i-award" viewBox="0 0 24 24"><circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/></symbol>
+      <symbol id="i-edit" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></symbol>
+      <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="i-tasks" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6l1.2 1.2L7.5 5M4 12l1.2 1.2L7.5 11M4 18l1.2 1.2L7.5 17"/></symbol>
+      <symbol id="i-broadcast" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.5"/><path d="M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.9 19.1a10 10 0 0 1 0-14.2M19.1 4.9a10 10 0 0 1 0 14.2"/></symbol>
+      <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></symbol>
+      <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></symbol>
+      <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V3m0 0-4 4m4-4 4 4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="m6 4 14 8-14 8V4Z"/></symbol>
+      <symbol id="i-follow" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="7.5"/></symbol>
+    </defs>
+  </svg>
+
+  <!-- Background animado GPU-friendly + Cena 3D protagonista -->
+  <canvas id="bg-canvas" aria-hidden="true"></canvas>
+  <div class="map-grid" aria-hidden="true"></div>
+
+  <!-- Tela de Login -->
+  <section id="auth-overlay" class="auth-overlay" aria-labelledby="auth-title">
+    <div class="auth-shell">
+      <div class="auth-art" aria-hidden="true"></div>
+      <div class="auth-card">
+        <div class="auth-brand">
+          <span class="logo-hex"><svg class="ico" aria-hidden="true"><use href="#i-hive"/></svg></span>
+          <strong>Colmeia EDY</strong>
+        </div>
+        <div id="auth-badge" class="auth-badge">
+          <svg class="ico"><use href="#i-hex"/></svg>
+          Acesso protegido
+        </div>
+        <h1 id="auth-title">Acesse sua colmeia</h1>
+        <p id="auth-subtitle">Entre para acompanhar seus agentes OpenBot e coordenar o trabalho da equipe.</p>
+
+        <form id="form-login-step1">
+          <div class="field">
+            <label for="login-email">E-mail autorizado</label>
+            <input id="login-email" type="email" autocomplete="username" placeholder="seuemail@dominio.com" required>
+          </div>
+          <div class="field">
+            <label for="login-password">Senha de acesso</label>
+            <input id="login-password" type="password" autocomplete="current-password" placeholder="••••••••••••" required>
+          </div>
+          <button id="btn-login-submit" class="btn primary" type="submit" style="width:100%; justify-content:center; padding:10px;">
+            Entrar
+          </button>
+          <div class="demo-login-divider">ou conheça sem cadastro</div>
+          <button id="btn-enter-demo" class="btn cyan" type="button" style="width:100%; justify-content:center; padding:9px;">
+            Explorar demonstração interativa
+          </button>
+        </form>
+
+        <form id="form-login-step2" class="hidden">
+          <div id="dev-otp-box" class="dev-otp-box hidden"></div>
+          <div class="field">
+            <label for="login-otp">Código de 6 dígitos enviado para <strong id="otp-email-mask"></strong></label>
+            <input id="login-otp" class="otp-input" type="text" autocomplete="one-time-code" inputmode="numeric" maxlength="6" pattern="\d{6}" placeholder="000000" required>
+          </div>
+          <div style="display:flex; gap:8px; margin-bottom:8px;">
+            <button id="btn-back-login" class="btn" type="button">Voltar</button>
+            <button class="btn primary" type="submit" style="flex:1; justify-content:center; padding:10px;">
+              Confirmar e entrar
+            </button>
+          </div>
+          <button id="btn-resend-otp" class="btn sm" type="button" style="width:100%; justify-content:center;">
+            Reenviar código por e-mail
+          </button>
+        </form>
+
+        <div id="auth-error" class="err-text" role="alert"></div>
+      </div>
+    </div>
+  </section>
+
+  <header id="hud-top" class="topbar hidden">
+    <div class="brand-bar">
+      <span class="logo-hex"><svg class="ico" aria-hidden="true"><use href="#i-hive"/></svg></span>
+      <div class="brand-txt">
+        <strong>Colmeia Office</strong>
+        <small>Escritório 3D de agentes</small>
+      </div>
+    </div>
+
+    <nav class="operation-nav" aria-label="Operação">
+      <button id="btn-open-tasks" class="btn sm" type="button" title="Abrir quadro de tarefas e cadeia de aprovação">
+        <svg class="ico"><use href="#i-tasks"/></svg>
+        <span>Tarefas (<span id="tasks-count-top">0</span>)</span>
+      </button>
+      <button id="btn-open-deliveries" class="btn sm" type="button" title="Caixa de entregas finais 100% aprovadas (Squad → CTO → Boss)">
+        <svg class="ico"><use href="#i-check"/></svg>
+        <span>Entregas (<span id="final-deliveries-count">0</span>)</span>
+      </button>
+      <button id="btn-open-pending" class="btn sm" type="button" aria-expanded="false" aria-controls="pending-panel" title="Ver tudo o que espera uma ação sua">
+        <svg class="ico"><use href="#i-bell"/></svg>
+        <span>Pendências (<span id="pending-count-top">0</span>)</span>
+      </button>
+      <button id="btn-open-archived" class="btn sm" type="button" title="Ver agentes arquivados e restaurar para a vista principal">
+        <svg class="ico"><use href="#i-archive"/></svg>
+        <span>Arquivados (<span id="archived-count-top">0</span>)</span>
+      </button>
+    </nav>
+
+    <div class="topbar-utilities">
+      <button id="btn-exit-demo" class="demo-mode-pill hidden" type="button" title="Sair da demonstração e entrar na sua conta real">
+        <span>Modo Demo</span>
+        <strong>Entrar</strong>
+      </button>
+      <div class="connection-status" aria-label="Conexões">
+        <span id="pill-ws" class="status-pill" title="Conexão em tempo real"><i></i><span>Conectando…</span></span>
+        <span id="pill-local" class="status-pill" title="Origem Local (PC)"><i></i><span>Local</span></span>
+        <span id="pill-vps" class="status-pill" title="VPS em modo acompanhamento (somente leitura)"><i></i><span>VPS</span></span>
+        
+      </div>
+      <button id="btn-open-customize" class="btn sm" type="button" aria-expanded="false" aria-label="Ajustes" aria-controls="customize-panel">
+        <svg class="ico"><use href="#i-palette"/></svg>
+        <span>Ajustes</span>
+      </button>
+      <button id="btn-landscape-split" class="btn sm landscape-only" type="button" title="Alternar mapa inteiro ou tela dividida">
+        <svg class="ico"><use href="#i-panel"/></svg>
+        <span id="lbl-landscape-split">Mapa inteiro</span>
+      </button>
+      <div class="menu-wrap">
+        <button id="btn-more-menu" class="btn sm" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Mais opções e sessão">
+          <svg class="ico"><use href="#i-more"/></svg>
+        </button>
+        <div id="more-menu" class="dropdown-menu glass hidden" role="menu">
+          <button id="btn-install-pwa" class="btn primary sm hidden" type="button" role="menuitem">
+            <svg class="ico"><use href="#i-download"/></svg>
+            <span>Instalar app na tela inicial</span>
+          </button>
+          <button id="btn-toggle-demo" class="btn sm" type="button" role="menuitem">
+            <svg class="ico"><use href="#i-layers"/></svg>
+            <span id="lbl-toggle-demo">Catálogo demo: desligado</span>
+          </button>
+          <button id="btn-menu-reset-layout" class="btn sm" type="button" role="menuitem">
+            <svg class="ico"><use href="#i-refresh"/></svg>
+            <span>Restaurar disposição padrão</span>
+          </button>
+          <button id="btn-revoke-all" class="btn sm" type="button" role="menuitem">
+            <svg class="ico"><use href="#i-lock"/></svg>
+            <span>Desconectar todos os dispositivos</span>
+          </button>
+          <button id="btn-logout" class="btn danger sm" type="button" role="menuitem">
+            <svg class="ico"><use href="#i-logout"/></svg>
+            <span>Sair da sessão</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <canvas id="c" tabindex="-1" aria-label="Mapa 3D da Colmeia EDY" aria-describedby="map-keyboard-help"></canvas>
+  <div id="fps-badge" class="fps-badge glass hidden" aria-hidden="true">60 FPS · Balanceado</div>
+  <span id="map-keyboard-help" hidden>Use as setas para navegar, mais e menos para aproximar ou afastar, e zero para enquadrar o mapa.</span>
+
+  <section id="map-stage" class="map-stage hidden" aria-labelledby="map-title">
+    <div class="map-head">
+      <div class="map-title">
+        <h2 id="map-title">Mapa da colmeia</h2>
+        <p id="metrics-summary">Carregando agentes…</p>
+        <span id="pill-overflow" class="map-overflow hidden"></span>
+      </div>
+      <div class="map-controls" aria-label="Controles do mapa" role="group">
+        <div class="orch-picker-wrap">
+          <label class="orch-picker-label" title="Orquestrador central">
+            <svg class="ico" aria-hidden="true"><use href="#i-crown"/></svg>
+            <span class="orch-caption">Orquestrador</span>
+            <select id="select-orchestrator" aria-label="Selecionar Orquestrador central"></select>
+          </label>
+          <button id="btn-top-new-agent" class="btn sm active" type="button" title="Adicionar novo Orquestrador ou agente na Colmeia" aria-label="Adicionar novo Orquestrador ou agente">
+            <svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>
+          </button>
+        </div>
+        <div class="map-actions">
+          <button id="btn-follow-action" class="btn sm" type="button" aria-pressed="false" aria-label="Acompanhar ação automaticamente" title="Deslizar a câmera automaticamente quando os agentes conversarem">
+            <svg class="ico" aria-hidden="true"><use href="#i-follow"/></svg>
+            <span>Acompanhar</span>
+          </button>
+          <button id="btn-map-search" class="btn sm" type="button" aria-label="Buscar agente" aria-haspopup="dialog" aria-controls="map-search-dialog" aria-keyshortcuts="Control+K Meta+K" title="Buscar agente (Ctrl+K)">
+            <svg class="ico" aria-hidden="true"><use href="#i-search"/></svg>
+            <span>Buscar agente</span>
+          </button>
+          <button id="btn-mode-move" class="btn sm" type="button" aria-pressed="false" aria-label="Mover quartos" title="Ativar arrastar e soltar quartos">
+            <svg class="ico"><use href="#i-move"/></svg>
+            <span>Mover quartos</span>
+          </button>
+          <button id="btn-toggle-drawer" class="btn cyan sm" type="button" aria-expanded="false" aria-label="Alternar painel ao vivo" aria-controls="drawer">
+            <svg class="ico"><use href="#i-panel"/></svg>
+            <span>Ao vivo</span>
+          </button>
+        </div>
+      </div>
+    </div>
+    <div id="hive-constellation-bar" class="hive-constellation-bar" aria-label="Mini-Colmeias conectadas"></div>
+    <div class="map-foot">
+      <div class="map-key" aria-label="Marcadores de estado">
+        <span><i class="map-key-work" aria-hidden="true"></i>Em execução</span>
+        <span><i class="map-key-wait" aria-hidden="true"></i>Aguardando</span>
+        <span><i class="map-key-done" aria-hidden="true"></i>Concluído</span>
+      </div>
+      <div class="map-view-tools">
+        <p class="map-hint">Arraste para navegar</p>
+        <div class="map-zoom" role="group" aria-label="Zoom e enquadramento do mapa">
+          <button id="btn-map-zoom-out" type="button" class="btn sm" aria-label="Afastar mapa" aria-describedby="map-zoom-level" title="Afastar mapa">
+            <svg class="ico" aria-hidden="true"><use href="#i-minus"/></svg>
+          </button>
+          <span id="map-zoom-level" class="map-zoom-level">100%</span>
+          <button id="btn-map-zoom-in" type="button" class="btn sm" aria-label="Aproximar mapa" aria-describedby="map-zoom-level" title="Aproximar mapa">
+            <svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>
+          </button>
+          <button id="btn-reset-cam" class="btn sm map-zoom-fit" type="button" aria-label="Enquadrar mapa" aria-keyshortcuts="0" title="Enquadrar mapa (0)">
+            <svg class="ico" aria-hidden="true"><use href="#i-frame"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div id="camada"></div>
+
+  <dialog id="map-search-dialog" class="map-search-dialog" aria-labelledby="map-search-title">
+    <div class="map-search-head">
+      <h2 id="map-search-title">Buscar agente</h2>
+      <button id="btn-close-map-search" class="btn sm" type="button" aria-label="Fechar busca">
+        <svg class="ico" aria-hidden="true"><use href="#i-close"/></svg>
+      </button>
+    </div>
+    <form id="map-search-form" role="search" aria-label="Agentes da colmeia">
+      <label class="map-search-input">
+        <svg class="ico" aria-hidden="true"><use href="#i-search"/></svg>
+        <input id="map-search-input" type="search" aria-label="Nome, função ou modelo do agente" autocomplete="off" placeholder="Nome, função ou modelo" autofocus>
+      </label>
+    </form>
+    <div id="map-search-results" class="map-search-results" aria-label="Resultados da busca"></div>
+    <p id="map-search-status" class="map-search-status" role="status"></p>
+  </dialog>
+
+  <!-- Faixa explícita quando Modo Mover quartos está ativo -->
+  <div id="move-mode-banner" class="move-banner glass hidden" role="status" aria-live="polite">
+    <svg class="ico" style="color:var(--gold);"><use href="#i-move"/></svg>
+    <span><strong>Modo Mover quartos ativo</strong> — arraste um quarto para reposicionar ou solte no centro para transferir a coroa.</span>
+    <button id="btn-exit-move" class="btn active sm" type="button">Concluir (Esc)</button>
+  </div>
+
+  <!-- Central de Pendências (Aguardando você, upgrades pendentes, função mista e skills pendentes) -->
+  <section id="pending-panel" class="pending-panel glass hidden" role="dialog" aria-label="Central de pendências">
+    <div class="popover-head">
+      <strong style="font-size:13px; color:var(--gold); display:flex; align-items:center; gap:6px;">
+        <svg class="ico"><use href="#i-bell"/></svg>
+        Aguardando sua ação
+      </strong>
+      <button id="btn-close-pending" class="btn sm" type="button" aria-label="Fechar Pendências">
+        <svg class="ico"><use href="#i-close"/></svg>
+      </button>
+    </div>
+    <div id="pending-items-list" style="display:flex; flex-direction:column; gap:6px;"></div>
+  </section>
+
+  <!-- Estúdio Completo de Personalização, Background Animado e Performance -->
+  <section id="customize-panel" class="customize-panel glass hidden" role="dialog" aria-label="Estúdio de personalização e performance">
+    <div class="popover-head">
+      <strong style="font-size:13px; color:var(--gold); display:flex; align-items:center; gap:6px;">
+        <svg class="ico"><use href="#i-palette"/></svg>
+        Estúdio · Personalizar & Performance
+      </strong>
+      <button id="btn-close-customize" class="btn sm" type="button" aria-label="Fechar Personalizar">
+        <svg class="ico"><use href="#i-close"/></svg>
+      </button>
+    </div>
+
+    <div class="studio-tabs" role="tablist" aria-label="Categorias de personalização">
+      <button class="studio-tab-btn active" data-studio-tab="visual" type="button">Visual & Fundo</button>
+      <button class="studio-tab-btn" data-studio-tab="perf" type="button">Performance 3D</button>
+      <button class="studio-tab-btn" data-studio-tab="layout" type="button">Quartos</button>
+      <button class="studio-tab-btn" data-studio-tab="backup" type="button">Backup</button>
+    </div>
+
+    <!-- SUB-ABA 1: VISUAL & FUNDO EM MOVIMENTO -->
+    <div id="studio-pane-visual" class="studio-pane">
+      <div class="card">
+        <h4>Tema da interface</h4>
+        <div class="theme-grid theme-grid-3" role="radiogroup" aria-label="Tema de fundo">
+          <button class="theme-opt active" data-theme="grafite" type="button">Grafite</button>
+          <button class="theme-opt" data-theme="obsidiana" type="button">Obsidiana</button>
+          <button class="theme-opt" data-theme="noite" type="button">Noite Azul</button>
+          <button class="theme-opt" data-theme="ambar" type="button">Areia Escura</button>
+          <button class="theme-opt" data-theme="roxo" type="button">Ametista</button>
+          <button class="theme-opt" data-theme="roxo-suave" type="button">Lavanda</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h4>Background em movimento</h4>
+        <div class="bg-mode-grid" role="radiogroup" aria-label="Modo de background animado">
+          <button class="bg-mode-opt active" data-bg-mode="aurora" type="button">Aurora</button>
+          <button class="bg-mode-opt" data-bg-mode="hexgrid" type="button">Colmeia Viva</button>
+          <button class="bg-mode-opt" data-bg-mode="starfield" type="button">Estrelas</button>
+          <button class="bg-mode-opt" data-bg-mode="cybergrid" type="button">Grade Tática</button>
+          <button class="bg-mode-opt" data-bg-mode="waves" type="button">Ondas</button>
+          <button class="bg-mode-opt" data-bg-mode="mesh" type="button">Líquido</button>
+          <button class="bg-mode-opt" data-bg-mode="static" type="button">Estático</button>
+        </div>
+        <div class="slider-field" style="margin-top:9px;">
+          <label for="rng-bg-speed"><span>Velocidade do movimento</span><strong id="val-bg-speed">1.0x</strong></label>
+          <input id="rng-bg-speed" type="range" min="0.2" max="2.4" step="0.1" value="1.0">
+        </div>
+        <div class="slider-field">
+          <label for="rng-bg-intensity"><span>Intensidade do fundo</span><strong id="val-bg-intensity">72%</strong></label>
+          <input id="rng-bg-intensity" type="range" min="15" max="100" step="5" value="72">
+        </div>
+        <label class="chk-row">
+          <input id="chk-bg-parallax" type="checkbox" checked>
+          <span>Reagir suavemente ao movimento do mouse</span>
+        </label>
+        <label class="chk-row">
+          <input id="chk-ambient-motion" type="checkbox" checked>
+          <span>Movimento vivo no fundo e luz ambiente</span>
+        </label>
+      </div>
+
+      <div class="card">
+        <h4>Painéis flutuantes (Glass & Estilo)</h4>
+        <div class="slider-field">
+          <label for="rng-glass-opacity"><span>Opacidade dos painéis</span><strong id="val-glass-opacity">82%</strong></label>
+          <input id="rng-glass-opacity" type="range" min="48" max="96" step="2" value="82">
+        </div>
+        <div class="slider-field">
+          <label for="rng-glass-blur"><span>Desfoque (Glass Blur)</span><strong id="val-glass-blur">16px</strong></label>
+          <input id="rng-glass-blur" type="range" min="0" max="28" step="2" value="16">
+        </div>
+        <div class="field-grid" style="margin-top:6px;">
+          <div class="field" style="margin-bottom:0;">
+            <label for="sel-drawer-size">Largura do painel</label>
+            <select id="sel-drawer-size">
+              <option value="compact">Compacto (330px)</option>
+              <option value="default" selected>Padrão (396px)</option>
+              <option value="wide">Amplo (470px)</option>
+            </select>
+          </div>
+          <div class="field" style="margin-bottom:0;">
+            <label for="inp-ui-accent">Cor de destaque</label>
+            <input id="inp-ui-accent" type="color" value="#ffd166" style="height:31px; padding:2px;">
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- SUB-ABA 2: PERFORMANCE & ENGINE 3D -->
+    <div id="studio-pane-perf" class="studio-pane hidden">
+      <div class="card">
+        <h4>
+          <span style="display:flex; align-items:center; gap:5px;"><svg class="ico"><use href="#i-cpu"/></svg> Perfil de Performance</span>
+          <span id="studio-fps-live" class="badge ok">60 FPS</span>
+        </h4>
+        <div class="theme-grid" role="radiogroup" aria-label="Perfil de performance">
+          <button class="perf-opt" data-perf="ultra" type="button">Ultra 60fps</button>
+          <button class="perf-opt active" data-perf="balanceado" type="button">Balanceado</button>
+          <button class="perf-opt" data-perf="max_fps" type="button">Máximo FPS</button>
+          <button class="perf-opt" data-perf="eco" type="button">Eco Bateria</button>
+        </div>
+        <label class="chk-row" style="margin-top:8px;">
+          <input id="chk-show-fps" type="checkbox">
+          <span>Mostrar monitor de FPS flutuante</span>
+        </label>
+        <label class="chk-row">
+          <input id="chk-shadows" type="checkbox" checked>
+          <span>Sombras 3D dinâmicas (desligue para FPS máximo)</span>
+        </label>
+      </div>
+
+      <div class="card">
+        <h4>Cena 3D, Etiquetas & Comunicação</h4>
+        <div class="slider-field">
+          <label for="rng-light-intensity"><span>Iluminação dos quartos</span><strong id="val-light-intensity">100%</strong></label>
+          <input id="rng-light-intensity" type="range" min="65" max="150" step="5" value="100">
+        </div>
+        <div class="slider-field">
+          <label for="rng-beam-speed"><span>Velocidade dos feixes entre quartos</span><strong id="val-beam-speed">1.0x</strong></label>
+          <input id="rng-beam-speed" type="range" min="0.5" max="2.0" step="0.1" value="1.0">
+        </div>
+        <div class="slider-field">
+          <label for="rng-label-scale"><span>Tamanho das etiquetas</span><strong id="val-label-scale">100%</strong></label>
+          <input id="rng-label-scale" type="range" min="85" max="125" step="5" value="100">
+        </div>
+        <label class="chk-row">
+          <input id="chk-show-zz" type="checkbox" checked>
+          <span>Mostrar “Zz” nos agentes em repouso</span>
+        </label>
+        <label class="chk-row">
+          <input id="chk-show-bubbles" type="checkbox" checked>
+          <span>Mostrar balões de status sobre os robôs</span>
+        </label>
+        <label class="chk-row">
+          <input id="chk-hive-activity-always" type="checkbox" checked>
+          <span>Mostrar toda a colmeia conversando no mapa</span>
+        </label>
+        <label class="chk-row">
+          <input id="chk-celebration-fx" type="checkbox" checked>
+          <span>Fogos e balão ao aprovar entrega de primeira</span>
+        </label>
+      </div>
+    </div>
+
+    <!-- SUB-ABA 3: QUARTOS & DISPOSIÇÃO -->
+    <div id="studio-pane-layout" class="studio-pane hidden">
+      <div class="card">
+        <h4>Cor do quarto selecionado <span id="cust-room-name" class="badge ok">Nenhum</span></h4>
+        <p style="margin:0 0 7px; font-size:11px; color:var(--muted);">
+          Preferência visual salva no navegador — não altera a configuração do agente no OpenBot.
+        </p>
+        <div id="cust-palettes" class="swatch-row"></div>
+      </div>
+
+      <div class="card">
+        <h4>Organização dos quartos</h4>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button id="btn-cust-move" class="btn sm" type="button">
+            <svg class="ico"><use href="#i-move"/></svg>
+            Mover quartos
+          </button>
+          <button id="btn-group-teams" class="btn cyan sm" type="button">
+            <svg class="ico"><use href="#i-layers"/></svg>
+            Agrupar por equipe
+          </button>
+          <button id="btn-undo-layout" class="btn sm" type="button" disabled>
+            <svg class="ico"><use href="#i-undo"/></svg>
+            Desfazer
+          </button>
+          <button id="btn-restore-layout" class="btn sm" type="button">
+            <svg class="ico"><use href="#i-refresh"/></svg>
+            Restaurar padrão
+          </button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h4>Disposições salvas</h4>
+        <div style="display:flex; gap:6px; margin-bottom:8px;">
+          <input id="input-layout-name" type="text" placeholder="Nome da disposição…" style="flex:1; padding:5px 8px; font-size:12px;">
+          <button id="btn-save-layout" class="btn primary sm" type="button">Salvar</button>
+        </div>
+        <div id="saved-layouts-list" style="display:flex; flex-direction:column; gap:5px;"></div>
+      </div>
+    </div>
+
+    <!-- SUB-ABA 4: BACKUP / IMPORTAR / RESET -->
+    <div id="studio-pane-backup" class="studio-pane hidden">
+      <div class="card">
+        <h4>Exportar / Importar Personalização</h4>
+        <p style="margin:0 0 9px; font-size:11.5px; color:var(--muted); line-height:1.45;">
+          Salve todas as suas preferências de fundo animado, tema, performance 3D, cores de quartos e layouts em JSON para levar entre dispositivos.
+        </p>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button id="btn-export-studio" class="btn cyan sm" type="button">
+            <svg class="ico"><use href="#i-download"/></svg>
+            Exportar JSON
+          </button>
+          <button id="btn-import-studio" class="btn sm" type="button">
+            <svg class="ico"><use href="#i-upload"/></svg>
+            Importar JSON
+          </button>
+          <input id="input-import-studio" type="file" accept="application/json" hidden>
+          <button id="btn-reset-studio" class="btn danger sm" type="button">
+            <svg class="ico"><use href="#i-refresh"/></svg>
+            Restaurar fábrica
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Ficha Contextual do Quarto / Robô (Prévia 3D, Estado, Upgrade pendente, Conversar e Ver fluxo) -->
+  <section id="agent-popover" class="agent-popover glass hidden" role="dialog" aria-labelledby="pop-name">
+    <div class="popover-head">
+      <div class="popover-title">
+        <span id="pop-crown-icon" class="hidden" title="Orquestrador atual" style="color:var(--gold); display:inline-flex;"><svg class="ico"><use href="#i-crown"/></svg></span>
+        <h2 id="pop-name" tabindex="-1">Agente</h2>
+      </div>
+      <button id="pop-close" class="btn sm" type="button" aria-label="Fechar ficha">
+        <svg class="ico"><use href="#i-close"/></svg>
+      </button>
+    </div>
+    <div id="pop-role" class="popover-role"></div>
+    <div id="pop-meta" class="popover-meta"></div>
+
+    <!-- Prévia interativa 3D do robô (girar e animar sem abrir o quarto) -->
+    <div class="robot-preview-box">
+      <div id="pop-preview-stage" class="robot-preview-stage" title="Arraste para girar o robô 360°"></div>
+      <div class="robot-preview-controls">
+        <button class="btn sm" data-preview-action="spin" type="button" title="Girar robô">
+          <svg class="ico"><use href="#i-rotate"/></svg>
+          Girar
+        </button>
+        <button class="btn sm" data-preview-action="aceno" type="button">Acenar</button>
+        <button class="btn sm" data-preview-action="celebrar" type="button">Celebrar</button>
+      </div>
+    </div>
+
+    <div id="pop-org-box" class="popover-subcard hidden"></div>
+    <div id="pop-upgrade-box" class="popover-subcard hidden"></div>
+    <div id="pop-mixed-box" class="popover-subcard hidden"></div>
+    <div id="pop-readonly-note" class="dest-bar readonly hidden" style="font-size:11px; padding:4px 7px;">
+      VPS em modo acompanhamento (somente leitura)
+    </div>
+
+    <div class="popover-actions">
+      <button id="pop-chat-btn" class="btn primary sm" type="button">
+        <svg class="ico"><use href="#i-chat"/></svg>
+        Conversar
+      </button>
+      <button id="pop-flow-btn" class="btn cyan sm" type="button">
+        <svg class="ico"><use href="#i-flow"/></svg>
+        Ver fluxo
+      </button>
+      <button id="pop-zoom-btn" class="btn sm" type="button" title="Aproximar câmera neste quarto">
+        <svg class="ico"><use href="#i-zoom-in"/></svg>
+        Ver de perto
+      </button>
+      <button id="pop-make-orch-btn" class="btn active sm" type="button" title="Transferir coroa de Orquestrador para este agente">
+        <svg class="ico"><use href="#i-crown"/></svg>
+        Orquestrador
+      </button>
+      <button id="pop-inspector-btn" class="btn sm" type="button">
+        <svg class="ico"><use href="#i-panel"/></svg>
+        Detalhes
+      </button>
+    </div>
+  </section>
+
+  <!-- Inspetor Lateral (mantém mapa visível no desktop) -->
+  <aside id="drawer" class="drawer glass collapsed hidden" inert aria-label="Painel lateral da Colmeia Office">
+    <div class="drawer-grab-bar" aria-hidden="true"><span></span></div>
+    <div class="drawer-header">
+      <div class="drawer-title-group"><span>Ao vivo</span><strong id="drawer-title">Júnior e equipe</strong></div>
+      <button id="btn-close-drawer" class="btn sm" type="button" aria-label="Recolher painel lateral">
+        <svg class="ico"><use href="#i-close"/></svg>
+      </button>
+    </div>
+
+    <div class="tabs tabs-5" role="tablist">
+      <button class="tab-btn active" data-tab="flow" type="button" role="tab" aria-selected="true">Ao vivo</button>
+      <button class="tab-btn" data-tab="tasks" type="button" role="tab" aria-selected="false">Tarefas</button>
+      <button class="tab-btn" data-tab="overview" type="button" role="tab" aria-selected="false">Equipe</button>
+      <button class="tab-btn" data-tab="evolution" type="button" role="tab" aria-selected="false">Evolução</button>
+      <button class="tab-btn" data-tab="edit" type="button" role="tab" aria-selected="false">Editar</button>
+    </div>
+
+    <div id="drawer-body" class="drawer-body">
+      <!-- ABA 1: AO VIVO (Júnior controlando a equipe + conversa direta + linha do tempo) -->
+      <div id="tab-flow" class="tab-panel">
+        <div id="live-orch-hub" class="card live-orch-hub"></div>
+
+        <div class="card">
+          <h4>
+            <span id="flow-agent-title">Conversa e atividade</span>
+            <span id="flow-agent-badge" class="badge ok">Pronto</span>
+          </h4>
+          <div class="field" style="margin-bottom:6px;">
+            <label for="conv-agent-select">Ver conversa de</label>
+            <select id="conv-agent-select"></select>
+          </div>
+          <div id="flow-current-task" class="flow-current-task"></div>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap;">
+            <div id="flow-highlights" class="flow-highlights"></div>
+            <button id="btn-flow-review" class="btn sm active" type="button" title="Avaliar entrega deste agente (qualidade, prazo e retrabalho)">
+              <svg class="ico"><use href="#i-award"/></svg>
+              Avaliar entrega
+            </button>
+          </div>
+          <label style="display:flex; align-items:center; gap:7px; font-size:11.5px; margin-top:8px; cursor:pointer; color:var(--text);">
+            <input id="chk-show-hive-activity" type="checkbox" checked>
+            <span>Mostrar conversas entre todos os quartos no mapa</span>
+          </label>
+          <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:7px;">
+            <button id="btn-flow-broadcast" class="btn cyan sm" type="button" title="Pedir ao líder para acionar e coordenar vários agentes">
+              <svg class="ico"><use href="#i-broadcast"/></svg>
+              Pedir à equipe
+            </button>
+            <button id="btn-flow-replay-comms" class="btn sm" type="button" title="Rever no mapa quem falou com quem">
+              <svg class="ico"><use href="#i-play"/></svg>
+              Rever no mapa
+            </button>
+          </div>
+          <div id="connector-caps" class="caps-strip" style="margin-top:6px;"></div>
+        </div>
+
+        <button id="flow-new-events-btn" class="btn cyan sm flow-new-pill hidden" type="button">
+          Novos eventos recebidos · Ir para o mais recente
+        </button>
+
+        <div id="flow-timeline" class="flow-timeline" aria-label="Linha do tempo do agente"></div>
+
+        <details class="card" style="margin-top:8px;">
+          <summary style="cursor:pointer; font-size:12px; font-weight:700; color:var(--gold); display:flex; justify-content:space-between;">
+            <span>Fila nativa e arquivos</span>
+            <span id="flow-extra-counts" class="badge ok">0 fila · 0 arq</span>
+          </summary>
+          <div style="margin-top:8px;">
+            <div style="font-size:11px; color:var(--muted); margin-bottom:4px; font-weight:700;">Fila nativa do OpenBot</div>
+            <div id="queue-list" style="display:flex; flex-direction:column; gap:6px; margin-bottom:10px;"></div>
+            <div style="font-size:11px; color:var(--muted); margin-bottom:4px; font-weight:700;">Arquivos e materiais</div>
+            <div id="materials-list" style="display:flex; flex-direction:column; gap:6px;"></div>
+          </div>
+        </details>
+
+        <details class="card" style="margin-top:8px;">
+          <summary style="cursor:pointer; font-size:12px; font-weight:700; color:var(--gold); display:flex; justify-content:space-between;">
+            <span>Uso medido e Estimativa</span>
+            <span id="pill-tokens" class="badge ok">Estimativa: 0%</span>
+          </summary>
+          <div style="margin-top:8px;">
+            <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:6px;">
+              <span id="pill-measured" class="status-pill">Medido: 0 tk</span>
+            </div>
+            <p id="tokens-explain-card" style="margin:0 0 8px; font-size:11px; color:var(--muted); line-height:1.45;"></p>
+            <div id="tasks-list" style="display:flex; flex-direction:column; gap:7px;"></div>
+          </div>
+        </details>
+      </div>
+
+      <!-- ABA 2: TAREFAS / CADEIA DE APROVAÇÃO (PR -> CTO -> BOSS -> DONO) -->
+      <div id="tab-tasks" class="tab-panel hidden">
+        <div class="card">
+          <h4>
+            <span style="display:flex; align-items:center; gap:6px;">
+              <svg class="ico"><use href="#i-crown"/></svg>
+              Cadeia de Aprovação
+            </span>
+            <span id="org-finops-summary" class="badge ok">FinOps: Equilibrado</span>
+          </h4>
+          <p style="margin:0 0 8px; font-size:11px; color:var(--muted); line-height:1.4;">
+            Especialista executa → Líder revisa PR → CTO valida → Boss aprova e libera na Caixa de Entregas.
+          </p>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button id="btn-new-chain-quick" class="btn primary sm" type="button">
+              <svg class="ico"><use href="#i-plus"/></svg>
+              Nova Demanda
+            </button>
+            <button id="btn-council-from-tasks" class="btn cyan sm" type="button">
+              <svg class="ico"><use href="#i-broadcast"/></svg>
+              Reunião do Conselho
+            </button>
+          </div>
+        </div>
+        <div id="org-chains-list" style="display:flex; flex-direction:column; gap:8px; margin-bottom:10px;"></div>
+
+        <div class="card">
+          <h4>
+            <span style="display:flex; align-items:center; gap:6px;">
+              <svg class="ico"><use href="#i-tasks"/></svg>
+              Quadro de Tarefas · Harness
+            </span>
+            <button id="btn-new-task-quick" class="btn primary sm" type="button">
+              <svg class="ico"><use href="#i-plus"/></svg>
+              Pedir tarefa
+            </button>
+          </h4>
+          <div class="task-filter-row" role="tablist" aria-label="Filtrar tarefas">
+            <button class="task-filter-btn active" data-task-filter="all" type="button">Todas</button>
+            <button class="task-filter-btn" data-task-filter="active" type="button">Ativas</button>
+            <button class="task-filter-btn" data-task-filter="done" type="button">Concluídas</button>
+            <button class="task-filter-btn" data-task-filter="review" type="button">QA / Erro</button>
+          </div>
+        </div>
+        <div id="harness-tasks-list" style="display:flex; flex-direction:column; gap:8px;"></div>
+      </div>
+
+      <!-- ABA 3: AGENTES / VISÃO GERAL (Prévia 3D + Conta/Modelo + Busca/Filtros + Arquivados + 11 Contas) -->
+      <div id="tab-overview" class="tab-panel hidden">
+        <div class="card" style="padding:8px 10px; display:flex; align-items:center; justify-content:space-between; gap:8px;">
+          <span style="font-size:11.5px; color:var(--muted);">Adicione um novo agente ou Orquestrador central</span>
+          <button id="btn-ov-new-agent" class="btn primary sm" type="button">
+            <svg class="ico"><use href="#i-plus"/></svg>
+            Novo Agente
+          </button>
+        </div>
+        <div id="agent-overview-card" class="card">
+          <h4>
+            <span id="ov-agent-name">Selecione um quarto</span>
+            <span id="ov-agent-state" class="badge ok">Pronto</span>
+          </h4>
+          <div id="ov-preview-wrap" class="robot-preview-box hidden" style="margin-bottom:8px;">
+            <div id="ov-preview-stage" class="robot-preview-stage" title="Arraste para girar o robô 360°"></div>
+            <div class="robot-preview-controls">
+              <button class="btn sm" data-preview-action="spin" type="button">
+                <svg class="ico"><use href="#i-rotate"/></svg>
+                Girar
+              </button>
+              <button class="btn sm" data-preview-action="aceno" type="button">Acenar</button>
+              <button class="btn sm" data-preview-action="trabalhando" type="button">Trabalhar</button>
+              <button class="btn sm" data-preview-action="celebrar" type="button">Celebrar</button>
+            </div>
+          </div>
+          <div id="agent-meta-summary" style="font-size:11.5px; line-height:1.5; color:var(--muted);">
+            Clique em um robô ou quarto no mapa para ver conta configurada, conta do turno, modelo, permissão de <code>Local scripts</code> e uso medido.
+          </div>
+          <div id="ov-mixed-box" class="popover-subcard hidden" style="margin-top:8px;"></div>
+          <div id="ov-actions" class="hidden" style="display:flex; gap:6px; margin-top:8px; flex-wrap:wrap;">
+            <button id="btn-ov-chat" class="btn primary sm" type="button">
+              <svg class="ico"><use href="#i-chat"/></svg>
+              Conversar
+            </button>
+            <button id="btn-ov-flow" class="btn cyan sm" type="button">
+              <svg class="ico"><use href="#i-flow"/></svg>
+              Ver fluxo
+            </button>
+            <button id="btn-ov-make-orch" class="btn active sm" type="button" title="Promover este agente a Orquestrador central [0,0]">
+              <svg class="ico"><use href="#i-crown"/></svg>
+              Orquestrador
+            </button>
+            <button id="btn-ov-zoom" class="btn sm" type="button">
+              <svg class="ico"><use href="#i-frame"/></svg>
+              Focar quarto
+            </button>
+            <button id="btn-ov-archive" class="btn sm" type="button">
+              <svg class="ico"><use href="#i-archive"/></svg>
+              Arquivar
+            </button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h4>
+            <span>Agentes na vista principal</span>
+            <span id="quick-list-count" class="badge ok">0</span>
+          </h4>
+          <div class="field" style="margin-bottom:6px;">
+            <input id="search-agents" type="text" placeholder="Buscar nesta lista…">
+          </div>
+          <div class="field-grid" style="margin-bottom:8px;">
+            <select id="filter-source" aria-label="Filtrar origem">
+              <option value="all">Todas origens</option>
+              <option value="local">Só Local</option>
+              <option value="vps">Só VPS</option>
+            </select>
+            <select id="filter-provider" aria-label="Filtrar provedor">
+              <option value="all">Todos provedores</option>
+              <option value="codex">ChatGPT/Codex</option>
+              <option value="gemini">Gemini</option>
+              <option value="claude">Claude</option>
+            </select>
+          </div>
+          <div id="quick-agents-list" class="quick-list"></div>
+        </div>
+
+        <!-- Arquivados (GTA / Créditos / arquivados manualmente — sempre restauráveis sem excluir no OpenBot) -->
+        <div id="archived-agents-card" class="card">
+          <h4>
+            <span style="display:flex; align-items:center; gap:5px;">
+              <svg class="ico"><use href="#i-archive"/></svg>
+              Arquivados
+            </span>
+            <span id="archived-list-count" class="badge warn">0</span>
+          </h4>
+          <p style="margin:0 0 8px; font-size:11px; color:var(--muted); line-height:1.4;">
+            Agentes dedicados a GTA, clipes de GTA e créditos de API ficam fora da vista principal, mas permanecem preservados com todo o histórico no OpenBot.
+          </p>
+          <div id="archived-agents-list" class="quick-list"></div>
+        </div>
+
+        <details class="card">
+          <summary style="cursor:pointer; font-size:12.5px; font-weight:700; color:var(--gold); display:flex; justify-content:space-between; align-items:center;">
+            <span>Contas no OpenBot</span>
+            <span id="accounts-count" class="badge ok">11</span>
+          </summary>
+          <p id="accounts-summary-text" style="margin:8px 0; font-size:11.5px; color:var(--muted); line-height:1.45;"></p>
+          <div id="accounts-list" style="display:flex; flex-direction:column; gap:8px;"></div>
+        </details>
+      </div>
+
+      <!-- ABA 3: EVOLUÇÃO (Decoração/Upgrades do Quarto SEPARADOS de Aprendizado & Skills) -->
+      <div id="tab-evolution" class="tab-panel hidden">
+        <div class="card">
+          <h4>
+            <span style="display:flex; align-items:center; gap:5px;">
+              <svg class="ico"><use href="#i-sparkles"/></svg>
+              Decoração e Upgrades do Quarto
+            </span>
+            <span id="evo-upgrades-count" class="badge ok">0 itens</span>
+          </h4>
+          <p class="notice-strip">
+            Bonificação visual apenas no favo 3D da Colmeia EDY — <strong>nunca</strong> instala skills, libera ferramentas ou altera permissões no OpenBot.
+          </p>
+          <div id="evo-pending-offers" style="display:flex; flex-direction:column; gap:8px; margin-bottom:8px;"></div>
+          <div id="evo-installed-upgrades" style="display:flex; flex-direction:column; gap:6px; margin-bottom:8px;"></div>
+          <div id="evo-reviews-list" style="display:flex; flex-direction:column; gap:6px;"></div>
+        </div>
+
+        <div class="card">
+          <h4>
+            <span style="display:flex; align-items:center; gap:5px;">
+              <svg class="ico"><use href="#i-book"/></svg>
+              Aprendizado e Skills (Separado)
+            </span>
+            <span id="evo-pending-skills-count" class="badge warn">0 pendentes</span>
+          </h4>
+          <p style="margin:0 0 8px; font-size:11px; color:var(--muted); line-height:1.4;">
+            Skills adequadas à função e lições registradas após revisão. Sugestões ficam <strong>pendentes</strong> até aprovação explícita.
+          </p>
+          <div id="evo-base-skills" class="caps-strip" style="margin-bottom:8px;"></div>
+          <div id="evo-skill-suggestions" style="display:flex; flex-direction:column; gap:7px; margin-bottom:10px;"></div>
+          <div style="font-size:11px; font-weight:700; color:var(--gold); margin-bottom:5px;">Lições registradas após revisão</div>
+          <div id="evo-lessons-list" style="display:flex; flex-direction:column; gap:6px;"></div>
+        </div>
+      </div>
+
+      <!-- ABA 4: EDITAR (Campos abrem somente quando o usuário entra nesta aba) -->
+      <div id="tab-edit" class="tab-panel hidden">
+        <div id="agent-empty" class="card">
+          <h4>Nenhum agente selecionado</h4>
+          <p style="margin:0; font-size:12px; color:var(--muted); line-height:1.45;">
+            Selecione um agente na aba <strong>Visão geral</strong> ou clique em um quarto no mapa para abrir os campos de edição.
+          </p>
+        </div>
+
+        <form id="form-agent-edit" class="card hidden">
+          <h4>
+            <span id="edit-agent-header">Editar agente</span>
+            <span id="edit-agent-cell" class="badge warn">Favo #0</span>
+          </h4>
+
+          <div id="agent-readonly-banner" class="dest-bar readonly hidden" style="margin-bottom:8px;">
+            VPS em modo acompanhamento (somente leitura): edição, envio e seleção como orquestrador estão bloqueados.
+          </div>
+
+          <div style="display:flex; gap:6px; margin-bottom:10px; flex-wrap:wrap;">
+            <button id="btn-make-orch" class="btn active sm" type="button">
+              <svg class="ico"><use href="#i-crown"/></svg>
+              Transferir coroa (Orquestrador)
+            </button>
+            <button id="btn-del-agent" class="btn danger sm" type="button">Remover</button>
+          </div>
+
+          <div class="field">
+            <label for="ed-name">Nome</label>
+            <input id="ed-name" type="text" required>
+          </div>
+          <div class="field">
+            <label for="ed-role">Função / Especialidade</label>
+            <input id="ed-role" type="text">
+          </div>
+          <div class="field-grid">
+            <div class="field">
+              <label for="ed-source">Origem</label>
+              <select id="ed-source">
+                <option value="local">Local (PC)</option>
+                <option value="vps">VPS (Acompanhamento)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="ed-status">Estado</label>
+              <select id="ed-status">
+                <option value="ocioso">Em repouso (Zz)</option>
+                <option value="em_andamento">Em andamento</option>
+                <option value="trabalhando">Trabalhando</option>
+                <option value="pensando">Pensando</option>
+                <option value="preparando_resposta">Preparando resposta</option>
+                <option value="respondeu">Respondeu</option>
+                <option value="esperando">Aguardando você</option>
+                <option value="corrigindo">Revisando (QA)</option>
+                <option value="offline">Desconectado</option>
+              </select>
+            </div>
+          </div>
+          <div class="field-grid">
+            <div class="field">
+              <label for="ed-provider">Provedor</label>
+              <select id="ed-provider">
+                <option value="codex">ChatGPT/Codex</option>
+                <option value="gemini">Gemini</option>
+                <option value="claude">Claude</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="ed-effort">Nível de Esforço</label>
+              <select id="ed-effort">
+                <option value="low">Baixo (econômico)</option>
+                <option value="medium">Médio (equilibrado)</option>
+                <option value="high">Alto (profundo)</option>
+                <option value="max">Max (crítico)</option>
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <label for="ed-model">Modelo</label>
+            <input id="ed-model" type="text">
+          </div>
+          <div class="field">
+            <label for="ed-account">Conta configurada no agente</label>
+            <select id="ed-account"></select>
+          </div>
+          <div class="field-grid">
+            <div class="field">
+              <label for="ed-emphasis">Ênfase visual</label>
+              <select id="ed-emphasis">
+                <option value="normal">Normal</option>
+                <option value="destaque">Destaque</option>
+                <option value="foco">Foco Máximo</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="ed-cell">Posição (Favo #0 a #60)</label>
+              <input id="ed-cell" type="number" min="0" max="60">
+            </div>
+          </div>
+          <div class="field">
+            <label>Cor do quarto</label>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <div id="ed-palettes" class="swatch-row"></div>
+              <label style="display:flex; align-items:center; gap:4px; font-size:10.5px; color:var(--muted);" title="Cor de destaque / aura do quarto">
+                Acento:
+                <input id="ed-accent" type="color" value="#38bdf8" style="width:28px; height:24px; padding:1px; border-radius:6px;">
+              </label>
+            </div>
+          </div>
+          <div class="field">
+            <label for="ed-task">Resumo da atividade</label>
+            <input id="ed-task" type="text">
+          </div>
+          <label style="display:flex; align-items:center; gap:8px; font-size:12px; margin-bottom:10px; cursor:pointer;">
+            <input id="ed-corrector" type="checkbox">
+            Pode ser designado como <strong>Agente de Correção / QA</strong>
+          </label>
+          <button id="btn-save-agent" class="btn primary" type="submit" style="width:100%; justify-content:center;">
+            Salvar alterações
+          </button>
+        </form>
+
+        <!-- Organograma, Mini-Colmeia, Chefe, Regras & Comandos do Agente -->
+        <div id="agent-org-edit-card" class="card hidden" style="margin-top:8px;">
+          <h4>
+            <span>Hierarquia, Regras & Comandos</span>
+            <span class="badge ok">Organograma</span>
+          </h4>
+          <div class="field-grid">
+            <div class="field">
+              <label for="org-ed-hive">Mini-Colmeia</label>
+              <select id="org-ed-hive"></select>
+            </div>
+            <div class="field">
+              <label for="org-ed-rank">Cargo / Nível</label>
+              <select id="org-ed-rank">
+                <option value="boss">Boss Supremo</option>
+                <option value="finops">Diretor Modelos & FinOps</option>
+                <option value="cto">CTO / Diretor de Área</option>
+                <option value="lead">Líder de Squad / PR Review</option>
+                <option value="specialist">Especialista</option>
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <label for="org-ed-reports">Chefe direto (a quem presta contas)</label>
+            <select id="org-ed-reports"></select>
+          </div>
+          <div class="field">
+            <label for="org-ed-gate">Critério de aprovação</label>
+            <input id="org-ed-gate" type="text" placeholder="Ex.: Testes em verde e zero falha crítica">
+          </div>
+          <div class="field">
+            <label for="org-ed-rules">Regras específicas (1 por linha)</label>
+            <textarea id="org-ed-rules" rows="3" placeholder="Ex.: Não alterar produção sem revisão do Blue Team"></textarea>
+          </div>
+          <div class="field">
+            <label for="org-ed-commands">Comandos rápidos (Rótulo | Prompt, 1 por linha)</label>
+            <textarea id="org-ed-commands" rows="3" placeholder="Revisar PR | Revise este PR focando em bugs e segurança"></textarea>
+          </div>
+          <button id="btn-save-org-profile" class="btn cyan sm" type="button" style="width:100%; justify-content:center;">
+            Salvar hierarquia e regras
+          </button>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Compositor Central Inferior Flutuante: Chat + Tarefa (Missão) + Alinhar Equipe -->
+  <section id="dock-wrap" class="dock-wrap hidden" aria-label="Chat, tarefas e orquestração">
+    <div id="live-comm-ticker" class="live-comm-ticker glass hidden" role="status" aria-live="polite"></div>
+    <div id="recent-drawer" class="recent-drawer glass hidden" aria-label="Respostas recentes da conversa"></div>
+    <section id="route-preview" class="route-preview glass hidden" aria-label="Roteamento e entrega da missão">
+      <div class="mission-feedback-head">
+        <div class="mission-feedback-title">
+          <span id="mission-feedback-state" class="delivery-badge" role="status"></span>
+          <div>
+            <p id="mission-feedback-label"></p>
+            <h2 id="mission-feedback-agent" tabindex="-1"></h2>
+          </div>
+        </div>
+        <button id="btn-close-preview" class="btn sm" type="button" aria-label="Fechar painel da missão">
+          <svg class="ico" aria-hidden="true"><use href="#i-close"/></svg>
+        </button>
+      </div>
+      <dl id="mission-plan-fields" class="mission-plan-fields">
+        <div><dt>Modelo</dt><dd id="mission-plan-model"></dd></div>
+        <div><dt>Esforço</dt><dd id="mission-plan-effort"></dd></div>
+        <div><dt>Corretor</dt><dd id="mission-plan-corrector"></dd></div>
+        <div><dt>Economia estimada</dt><dd id="mission-plan-savings"></dd></div>
+      </dl>
+      <div id="mission-delivery-fields" class="mission-delivery-fields hidden">
+        <dl>
+          <div><dt>Fila da Colmeia</dt><dd id="mission-queue-state"></dd></div>
+          <div><dt>Recebimento pelo OpenBot</dt><dd id="mission-openbot-state"></dd></div>
+        </dl>
+        <p id="mission-delivery-detail"></p>
+      </div>
+    </section>
+
+    <div class="dock glass">
+      <div class="dock-header">
+        <div class="mode-switch" role="tablist" aria-label="Modo do compositor">
+          <button id="btn-mode-chat" class="mode-btn active" type="button" role="tab" aria-selected="true">
+            <svg class="ico"><use href="#i-chat"/></svg>
+            Conversar
+          </button>
+          <button id="btn-mode-mission" class="mode-btn" type="button" role="tab" aria-selected="false">
+            <svg class="ico"><use href="#i-bolt"/></svg>
+            Nova tarefa
+          </button>
+          <button id="btn-mode-broadcast" class="mode-btn" type="button" role="tab" aria-selected="false">
+            <svg class="ico"><use href="#i-broadcast"/></svg>
+            Pedir à equipe
+          </button>
+        </div>
+
+        <div id="composer-dest-inline" class="dest-inline">
+          <span>Para: <strong id="composer-dest-label">Orquestrador</strong></span>
+          <button id="btn-reset-dest-orch" class="btn sm hidden" type="button" title="Voltar destinatário para o Orquestrador central">
+            <svg class="ico"><use href="#i-chevron-left"/></svg>
+            Orquestrador
+          </button>
+        </div>
+
+        <button id="btn-toggle-recent" class="btn sm" type="button" aria-expanded="false">
+          Respostas recentes (<span id="recent-count">0</span>)
+        </button>
+      </div>
+
+      <!-- MODO CHAT (padrão) -->
+      <div id="chat-attachment-preview" class="chat-att-bar hidden"></div>
+      <form id="form-chat-direct" class="dock-row">
+        <input id="chat-file-input" type="file" accept="image/*" hidden>
+        <textarea id="chat-input" class="dock-textarea" rows="1" aria-label="Mensagem para o agente" placeholder="Escreva uma mensagem…" autocomplete="off"></textarea>
+        <button id="btn-attach-chat" class="btn" type="button" aria-label="Anexar imagem" title="Anexar imagem ou colar print (Ctrl+V)">
+          <svg class="ico"><use href="#i-paperclip"/></svg>
+        </button>
+        <button id="btn-dictate-chat" class="btn" type="button" aria-label="Ditado em português" title="Ditado em português (pt-BR) — gera rascunho editável">
+          <svg class="ico"><use href="#i-mic"/></svg>
+        </button>
+        <button id="btn-send-chat" class="btn primary" type="submit">
+          <svg class="ico"><use href="#i-send"/></svg>
+          <span>Enviar</span>
+        </button>
+      </form>
+
+      <!-- MODO MISSÃO (separado) -->
+      <div id="panel-mission-mode" class="hidden" style="display:flex; flex-direction:column; gap:7px;">
+        <div class="dock-row">
+          <textarea id="mission-input" class="dock-textarea" rows="2" aria-label="Descrição da tarefa" placeholder="Descreva a tarefa que você quer orquestrar…" autocomplete="off"></textarea>
+          <button id="btn-dictate-mission" class="btn" type="button" aria-label="Ditado em português" title="Ditado em português (pt-BR)">
+            <svg class="ico"><use href="#i-mic"/></svg>
+          </button>
+          <button id="btn-preview-route" class="btn cyan" type="button">Analisar</button>
+          <button id="btn-orchestrate" class="btn primary" type="button">Orquestrar</button>
+        </div>
+        <div class="dock-controls">
+          <span>Destino:</span>
+          <select id="task-target-agent" aria-label="Destinatário da missão"></select>
+          <span>Esforço:</span>
+          <select id="task-effort" aria-label="Esforço da missão">
+            <option value="auto">Automático</option>
+            <option value="low">Baixo</option>
+            <option value="medium">Médio</option>
+            <option value="high">Alto</option>
+            <option value="max">Max</option>
+          </select>
+          <span>Provedor preferido:</span>
+          <select id="task-provider" aria-label="Provedor preferido da missão">
+            <option value="auto">Auto</option>
+            <option value="codex">ChatGPT/Codex</option>
+            <option value="gemini">Gemini</option>
+            <option value="claude">Claude</option>
+          </select>
+          <span>Corretor:</span>
+          <select id="task-corrector" aria-label="Corretor da missão"></select>
+        </div>
+      </div>
+
+      <!-- MODO PEDIR À EQUIPE (Orquestrador coordena vários agentes ao vivo) -->
+      <div id="panel-broadcast-mode" class="hidden" style="display:flex; flex-direction:column; gap:7px;">
+        <div class="dock-row">
+          <textarea id="broadcast-input" class="dock-textarea" rows="2" aria-label="Diretriz para a equipe" placeholder="Diga o que Júnior deve coordenar com a equipe…" autocomplete="off"></textarea>
+          <button id="btn-send-broadcast" class="btn primary" type="button">
+            <svg class="ico"><use href="#i-broadcast"/></svg>
+            <span>Enviar</span>
+          </button>
+        </div>
+        <div class="dock-controls">
+          <span>Quem acionar:</span>
+          <select id="broadcast-scope" aria-label="Escopo da coordenação">
+            <option value="align">Júnior escolhe os especialistas</option>
+            <option value="broadcast">Toda a equipe ativa</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="dictation-status" class="dictation-status hidden"></div>
+    </div>
+  </section>
+
+  <!-- Navegação Mobile (em pé e deitado) -->
+  <nav id="mobile-nav" class="mobile-nav glass hidden" aria-label="Alternar visualização no celular">
+    <button class="btn active sm" aria-current="page" data-mob="map" type="button" style="justify-content:center;">
+      <svg class="ico"><use href="#i-hex"/></svg>
+      <span>Mapa</span>
+    </button>
+    <button class="btn sm" data-mob="composer" type="button" style="justify-content:center;">
+      <svg class="ico"><use href="#i-chat"/></svg>
+      <span>Conversar</span>
+    </button>
+    <button class="btn sm" data-mob="inspector" type="button" style="justify-content:center;">
+      <svg class="ico"><use href="#i-broadcast"/></svg>
+      <span>Ao vivo</span>
+    </button>
+    <button class="btn sm" data-mob="tasks" type="button" style="justify-content:center;">
+      <svg class="ico"><use href="#i-tasks"/></svg>
+      <span>Tarefas</span>
+    </button>
+  </nav>
+
+  <!-- Modal Rápido: Avaliar Entrega (Qualidade primeiro · Prazo · Redução de retrabalho) -->
+  <div id="review-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Avaliar entrega do agente">
+    <form id="form-delivery-review" class="modal-card glass">
+      <div class="popover-head">
+        <strong style="font-size:13.5px; color:var(--gold); display:flex; align-items:center; gap:6px;">
+          <svg class="ico"><use href="#i-award"/></svg>
+          Avaliar entrega · <span id="rev-agent-name">Agente</span>
+        </strong>
+        <button id="btn-close-review" class="btn sm" type="button" aria-label="Fechar avaliação">
+          <svg class="ico"><use href="#i-close"/></svg>
+        </button>
+      </div>
+      <div class="field">
+        <label for="rev-title">Título da entrega</label>
+        <input id="rev-title" type="text" required maxlength="140" placeholder="Ex.: Revisão de contratos e layout responsivo">
+      </div>
+      <div class="field-grid">
+        <div class="field">
+          <label for="rev-quality">Qualidade primeiro (0–100): <strong id="rev-quality-val">95</strong></label>
+          <input id="rev-quality" type="range" min="40" max="100" value="95">
+        </div>
+        <div class="field">
+          <label for="rev-speed">Rapidez vs prazo</label>
+          <select id="rev-speed">
+            <option value="adiantado">Adiantado</option>
+            <option value="no_prazo" selected>No prazo</option>
+            <option value="atrasado">Fora do prazo</option>
+          </select>
+        </div>
+      </div>
+      <label style="display:flex; align-items:center; gap:8px; font-size:12px; cursor:pointer;">
+        <input id="rev-first-pass" type="checkbox" checked>
+        <span><strong>Aprovada de primeira</strong> (celebra no quarto e oferece 3 upgrades visuais se qualidade ≥ 85)</span>
+      </label>
+      <label style="display:flex; align-items:center; gap:8px; font-size:12px; cursor:pointer;">
+        <input id="rev-rework" type="checkbox" checked>
+        <span>Solução reduziu retrabalho</span>
+      </label>
+      <div class="field">
+        <label for="rev-note">Observação / lição aprendida após revisão (opcional)</label>
+        <textarea id="rev-note" rows="2" placeholder="O que funcionou bem e vale registrar como lição…"></textarea>
+      </div>
+      <div style="display:flex; gap:8px; justify-content:flex-end;">
+        <button id="btn-cancel-review" class="btn sm" type="button">Cancelar</button>
+        <button id="btn-submit-review" class="btn primary sm" type="submit">Registrar avaliação</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Modal: Adicionar Novo Agente ou Novo Orquestrador -->
+  <div id="new-agent-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Adicionar novo agente ou orquestrador">
+    <form id="form-new-agent" class="modal-card glass">
+      <div class="popover-head">
+        <strong style="font-size:13.5px; color:var(--gold); display:flex; align-items:center; gap:6px;">
+          <svg class="ico"><use href="#i-plus"/></svg>
+          Adicionar Agente / Orquestrador
+        </strong>
+        <button id="btn-close-new-agent" class="btn sm" type="button" aria-label="Fechar modal">
+          <svg class="ico"><use href="#i-close"/></svg>
+        </button>
+      </div>
+      <div class="field">
+        <label for="na-name">Nome do agente ou orquestrador</label>
+        <input id="na-name" type="text" required maxlength="60" placeholder="Ex.: Atlas Orquestrador, Luna Frontend, Argus QA">
+      </div>
+      <div class="field">
+        <label for="na-role">Função / Especialidade</label>
+        <input id="na-role" type="text" maxlength="120" placeholder="Ex.: Orquestração geral, Arquitetura Web, Revisão e Testes">
+      </div>
+      <div class="field-grid">
+        <div class="field">
+          <label for="na-provider">Provedor</label>
+          <select id="na-provider">
+            <option value="codex">ChatGPT/Codex</option>
+            <option value="gemini">Gemini</option>
+            <option value="claude">Claude</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="na-effort">Nível de Esforço</label>
+          <select id="na-effort">
+            <option value="low">Baixo</option>
+            <option value="medium" selected>Médio</option>
+            <option value="high">Alto</option>
+            <option value="max">Max</option>
+          </select>
+        </div>
+      </div>
+      <div class="field-grid">
+        <div class="field">
+          <label for="na-model">Modelo</label>
+          <input id="na-model" type="text" value="gpt-6-luna" placeholder="gpt-6-luna">
+        </div>
+        <div class="field">
+          <label for="na-palette">Cor do quarto</label>
+          <select id="na-palette">
+            <option value="0">Trono Dourado</option>
+            <option value="1">Coral Terracota</option>
+            <option value="2">Lavanda Cyber</option>
+            <option value="3">Sálvia Tech</option>
+            <option value="4">Rosa Neon</option>
+            <option value="5">Âmbar Quente</option>
+            <option value="6">Azul Cobalto</option>
+          </select>
+        </div>
+      </div>
+      <label class="chk-row" style="padding:7px 9px; border-radius:10px; background:rgba(255,209,102,0.1); border:1px solid rgba(255,209,102,0.32);">
+        <input id="na-make-orch" type="checkbox">
+        <span><strong style="color:var(--gold);">Definir como Orquestrador central [0,0]</strong> (assume a coroa dourada imediatamente)</span>
+      </label>
+      <label class="chk-row">
+        <input id="na-corrector" type="checkbox">
+        <span>Pode atuar como Agente de Revisão / QA</span>
+      </label>
+      <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:4px;">
+        <button id="btn-cancel-new-agent" class="btn sm" type="button">Cancelar</button>
+        <button id="btn-submit-new-agent" class="btn primary sm" type="submit">Criar na Colmeia</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Modal: Delegar Tarefa via Orquestrador -->
+  <div id="delegate-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Delegar tarefa via Orquestrador">
+    <form id="form-delegate-task" class="modal-card glass">
+      <div class="popover-head">
+        <strong style="font-size:13.5px; color:var(--cyan); display:flex; align-items:center; gap:6px;">
+          <svg class="ico"><use href="#i-broadcast"/></svg>
+          Delegar tarefa pelo Orquestrador
+        </strong>
+        <button id="btn-close-delegate" class="btn sm" type="button" aria-label="Fechar delegação">
+          <svg class="ico"><use href="#i-close"/></svg>
+        </button>
+      </div>
+      <div id="del-task-summary" style="font-size:11.5px; color:var(--muted); background:rgba(255,255,255,0.04); padding:7px 9px; border-radius:9px;"></div>
+      <div class="field">
+        <label>Escolha os agentes destinatários</label>
+        <div id="del-agents-checklist" class="delegate-checklist"></div>
+      </div>
+      <div class="field">
+        <label for="del-instruction">Instrução do Orquestrador (opcional)</label>
+        <textarea id="del-instruction" rows="2" placeholder="Ex.: Alinhe a arquitetura e retorne o resumo validado…"></textarea>
+      </div>
+      <div style="display:flex; gap:8px; justify-content:flex-end;">
+        <button id="btn-cancel-delegate" class="btn sm" type="button">Cancelar</button>
+        <button id="btn-submit-delegate" class="btn primary sm" type="submit">Delegar e animar no mapa</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Lightbox de Imagem Anexada -->
+  <div id="img-lightbox" class="img-lightbox hidden" role="dialog" aria-modal="true" aria-label="Prévia da imagem anexada">
+    <img id="img-lightbox-src" alt="Prévia do anexo">
+    <div style="display:flex; gap:10px; align-items:center;">
+      <span id="img-lightbox-caption" style="font-size:12px; color:#cbd5e1;"></span>
+      <button id="img-lightbox-close" class="btn primary sm" type="button">Fechar</button>
+    </div>
+  </div>
+
+  <!-- Modal: Mini-Colmeias, Fios 3D, Templates (incluindo Professora) e Diretor FinOps -->
+  <div id="org-studio-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Gerenciar Mini-Colmeias, Fios e FinOps">
+    <div class="modal-card glass" style="max-width:560px; max-height:86dvh; overflow-y:auto;">
+      <div class="popover-head">
+        <strong style="font-size:13.5px; color:var(--gold); display:flex; align-items:center; gap:6px;">
+          <svg class="ico"><use href="#i-hive"/></svg>
+          Mini-Colmeias, Fios 3D & Diretor FinOps
+        </strong>
+        <button id="btn-close-org-studio" class="btn sm" type="button" aria-label="Fechar">
+          <svg class="ico"><use href="#i-close"/></svg>
+        </button>
+      </div>
+      <div class="studio-tabs" role="tablist">
+        <button class="studio-tab-btn active" data-org-tab="templates" type="button">Templates & Criar</button>
+        <button class="studio-tab-btn" data-org-tab="links" type="button">Fios 3D</button>
+        <button class="studio-tab-btn" data-org-tab="finops" type="button">Diretor FinOps</button>
+      </div>
+
+      <div id="org-pane-templates" class="studio-pane">
+        <div class="card">
+          <h4>Templates prontos em 1 clique</h4>
+          <div id="org-templates-list" style="display:flex; flex-direction:column; gap:8px;"></div>
+        </div>
+        <form id="form-create-custom-hive" class="card">
+          <h4>Criar Mini-Colmeia personalizada</h4>
+          <div class="field-grid">
+            <div class="field">
+              <label for="org-new-hive-name">Nome da equipe</label>
+              <input id="org-new-hive-name" type="text" placeholder="Ex.: Filtros & Curadoria" required>
+            </div>
+            <div class="field">
+              <label for="org-new-hive-accent">Cor do fio 3D</label>
+              <input id="org-new-hive-accent" type="color" value="#a78bfa" style="height:34px; padding:2px;">
+            </div>
+          </div>
+          <div class="field">
+            <label for="org-new-hive-mission">Missão da mini-colmeia</label>
+            <input id="org-new-hive-mission" type="text" placeholder="O que essa equipe faz e entrega">
+          </div>
+          <button class="btn primary sm" type="submit">Criar e conectar ao Conselho</button>
+        </form>
+      </div>
+
+      <div id="org-pane-links" class="studio-pane hidden">
+        <form id="form-add-hive-link" class="card">
+          <h4>Conectar duas Mini-Colmeias com fio 3D</h4>
+          <div class="field-grid">
+            <div class="field">
+              <label for="org-link-from">De</label>
+              <select id="org-link-from"></select>
+            </div>
+            <div class="field">
+              <label for="org-link-to">Para</label>
+              <select id="org-link-to"></select>
+            </div>
+          </div>
+          <div class="field-grid">
+            <div class="field">
+              <label for="org-link-label">Rótulo do fluxo</label>
+              <input id="org-link-label" type="text" placeholder="Ex.: Achados → Correção">
+            </div>
+            <div class="field">
+              <label for="org-link-kind">Tipo</label>
+              <select id="org-link-kind">
+                <option value="hierarchy">Hierarquia (Chefe → Squad)</option>
+                <option value="handoff">Entrega entre equipes</option>
+                <option value="review">Revisão / Segurança</option>
+              </select>
+            </div>
+          </div>
+          <button class="btn cyan sm" type="submit">Conectar fio 3D</button>
+        </form>
+        <div class="card">
+          <h4>Fios ativos na Constelação</h4>
+          <div id="org-links-list" style="display:flex; flex-direction:column; gap:6px;"></div>
+        </div>
+      </div>
+
+      <div id="org-pane-finops" class="studio-pane hidden">
+        <form id="form-finops-policy" class="card">
+          <h4>Política do Diretor de Modelos & FinOps</h4>
+          <div class="field">
+            <label for="finops-director">Agente responsável (Diretor FinOps)</label>
+            <select id="finops-director"></select>
+          </div>
+          <div class="field">
+            <label for="finops-mode">Modo de operação</label>
+            <select id="finops-mode">
+              <option value="equilibrado">Equilibrado (economia + precisão)</option>
+              <option value="economia">Economia máxima (modelos leves primeiro)</option>
+              <option value="velocidade">Velocidade máxima na produção</option>
+              <option value="max_qualidade">Máxima qualidade (modelos topo + Alto/Max)</option>
+            </select>
+          </div>
+          <label class="chk-row">
+            <input id="finops-auto-escalate" type="checkbox" checked>
+            <span>Subir modelo/esforço automaticamente se o PR/QA reprovar</span>
+          </label>
+          <label class="chk-row">
+            <input id="finops-eco-simple" type="checkbox" checked>
+            <span>Usar modelo econômico/rápido em tarefas curtas e simples</span>
+          </label>
+          <label class="chk-row">
+            <input id="finops-sec-high" type="checkbox" checked>
+            <span>Garantir esforço Alto/Max em Blue Team, Red Team e revisão de PR</span>
+          </label>
+          <button class="btn primary sm" type="submit" style="margin-top:8px;">Salvar política FinOps</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Reunião do Conselho Supremo (Boss + CTOs fecham Plano Master) -->
+  <div id="council-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Reunião do Conselho Supremo">
+    <form id="form-council-session" class="modal-card glass" style="max-width:500px;">
+      <div class="popover-head">
+        <strong style="font-size:13.5px; color:var(--gold); display:flex; align-items:center; gap:6px;">
+          <svg class="ico"><use href="#i-crown"/></svg>
+          Reunião do Conselho · Plano Master
+        </strong>
+        <button id="btn-close-council" class="btn sm" type="button" aria-label="Fechar">
+          <svg class="ico"><use href="#i-close"/></svg>
+        </button>
+      </div>
+      <p style="margin:0; font-size:11.5px; color:var(--muted); line-height:1.45;">
+        O Boss Supremo reúne os CTOs selecionados no núcleo central, o Diretor FinOps escolhe o modelo ideal de cada frente e abre a cadeia de aprovação em cada mini-colmeia.
+      </p>
+      <div class="field">
+        <label for="council-objective">Objetivo estratégico para o Conselho</label>
+        <textarea id="council-objective" rows="3" placeholder="Ex.: Lançar atualização segura do site, revisar OWASP no Red/Blue Team, editar vídeo de anúncio e publicar no Social Media" required></textarea>
+      </div>
+      <div class="field">
+        <label>Mini-Colmeias que participam do Plano Master</label>
+        <div id="council-hives-checklist" class="delegate-checklist"></div>
+      </div>
+      <div style="display:flex; gap:8px; justify-content:flex-end;">
+        <button id="btn-cancel-council" class="btn sm" type="button">Cancelar</button>
+        <button id="btn-submit-council" class="btn primary sm" type="submit">Fechar Plano Master e Disparar</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Modal: Nova Demanda na Cadeia de Aprovação -->
+  <div id="new-chain-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Nova demanda na cadeia">
+    <form id="form-new-chain" class="modal-card glass" style="max-width:480px;">
+      <div class="popover-head">
+        <strong style="font-size:13.5px; color:var(--cyan);">Nova Demanda na Cadeia</strong>
+        <button id="btn-close-new-chain" class="btn sm" type="button" aria-label="Fechar">
+          <svg class="ico"><use href="#i-close"/></svg>
+        </button>
+      </div>
+      <div class="field">
+        <label for="chain-hive-select">Mini-Colmeia responsável</label>
+        <select id="chain-hive-select"></select>
+      </div>
+      <div class="field">
+        <label for="chain-title-input">Título curto (opcional)</label>
+        <input id="chain-title-input" type="text" placeholder="Ex.: Auditar autenticação e corrigir PR">
+      </div>
+      <div class="field">
+        <label for="chain-prompt-input">Pedido detalhado</label>
+        <textarea id="chain-prompt-input" rows="3" placeholder="Descreva o que a mini-colmeia precisa produzir e validar..." required></textarea>
+      </div>
+      <label class="chk-row">
+        <input id="chain-dispatch-openbot" type="checkbox" checked>
+        <span>Despachar também para execução real no OpenBot (quando houver agente com Local scripts)</span>
+      </label>
+      <div style="display:flex; gap:8px; justify-content:flex-end;">
+        <button id="btn-cancel-new-chain" class="btn sm" type="button">Cancelar</button>
+        <button id="btn-submit-new-chain" class="btn primary sm" type="submit">Iniciar cadeia</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Modal: Caixa de Entregas Finais (Somente 100% aprovadas pelo Boss Supremo) -->
+  <div id="deliveries-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Caixa de Entregas Finais">
+    <div class="modal-card glass" style="max-width:580px; max-height:85dvh; overflow-y:auto;">
+      <div class="popover-head">
+        <strong style="font-size:13.5px; color:var(--ok); display:flex; align-items:center; gap:6px;">
+          <svg class="ico"><use href="#i-check"/></svg>
+          Entregas Finais Aprovadas (Squad → CTO → Boss)
+        </strong>
+        <button id="btn-close-deliveries" class="btn sm" type="button" aria-label="Fechar">
+          <svg class="ico"><use href="#i-close"/></svg>
+        </button>
+      </div>
+      <div id="final-deliveries-list" style="display:flex; flex-direction:column; gap:10px;"></div>
+    </div>
+  </div>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./js/app.js?v=20261127m"></script>
+</body>
+</html>

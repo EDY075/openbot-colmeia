@@ -1,0 +1,15 @@
+[Unit]
+Description=OpenBot Colmeia Bridge (VPS -> Cloudflare)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/openbot-colmeia/bridge-vps
+EnvironmentFile=/opt/openbot-colmeia/bridge-vps/.env
+ExecStart=/usr/bin/node /opt/openbot-colmeia/bridge-vps/bridge-vps.mjs
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

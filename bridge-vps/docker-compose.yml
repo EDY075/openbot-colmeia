@@ -1,0 +1,11 @@
+services:
+  openbot-hive-bridge:
+    build: .
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - ${OPENBOT_VPS_DATA_DIR:-/root/.config/OpenBot}:/openbot-data:ro
+      - ./inbox:/app/inbox
+    environment:
+      - OPENBOT_DB_PATH=/openbot-data/openbot.db
