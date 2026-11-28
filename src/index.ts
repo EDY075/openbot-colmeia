@@ -23,6 +23,8 @@ export interface Env extends EmailEnv {
   HIVE_BRIDGE_TOKEN?: string;
   REQUIRE_2FA?: string;
   SQLITE_WRITES_DISABLED?: string;
+  INSTAGRAM_ACCESS_TOKEN?: string;
+  INSTAGRAM_ACCOUNT_ID?: string;
 }
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -617,6 +619,120 @@ export default {
         if (pathname === '/api/org/prompt/compact' && request.method === 'POST') {
           const body = await readJsonBody<{ prompt?: string }>(request);
           return jsonResponse(await hub.compactAndMatchPrompt(body.prompt || ''));
+        }
+
+        if (pathname === '/api/org/instagram' && (request.method === 'PATCH' || request.method === 'PUT')) {
+          const body = await readJsonBody<Parameters<HiveHub['updateInstagramConfig']>[0]>(request);
+          return jsonResponse(await hub.updateInstagramConfig(body));
+        }
+
+        if (pathname === '/api/org/instagram/test-connection' && request.method === 'POST') {
+          const snap = await hub.getSnapshot();
+          const ig = snap.org.instagram;
+          const mode = ig?.connectionMode || 'meta_graph_api';
+          const now = Date.now();
+          if (mode !== 'meta_graph_api') {
+            const detail =
+              mode === 'meta_business_suite'
+                ? 'Modo Meta Business Suite pronto: pacotes aprovados no QA ficam disponíveis para agendamento oficial sem expor credenciais.'
+                : 'Modo Sessão OpenBot Local pronto: o Publicador & Conexão IG opera no navegador conectado do seu PC após aprovação final.';
+            const updated = await hub.updateInstagramConfig({
+              lastTestAt: now,
+              lastTestStatus: 'pronto_manual',
+              lastTestDetail: detail,
+            });
+            return jsonResponse({ ...updated, ok: true, status: 'pronto_manual', detail });
+          }
+
+          const token = (env.INSTAGRAM_ACCESS_TOKEN || '').trim();
+          const igId = (env.INSTAGRAM_ACCOUNT_ID || '').trim();
+          if (!token || !igId) {
+            const detail =
+              'Secrets ausentes na Cloudflare. Configure com: npx wrangler secret put INSTAGRAM_ACCESS_TOKEN e npx wrangler secret put INSTAGRAM_ACCOUNT_ID.';
+            const updated = await hub.updateInstagramConfig({
+              lastTestAt: now,
+              lastTestStatus: 'pendente_credenciais',
+              lastTestDetail: detail,
+            });
+            return jsonResponse({ ...updated, ok: false, status: 'pendente_credenciais', detail });
+          }
+
+          try {
+            const graphRes = await fetch(
+              `https://graph.facebook.com/v21.0/${encodeURIComponent(igId)}?fields=id,username,name&access_token=${encodeURIComponent(token)}`
+            );
+            const graphData = (await graphRes.json().catch(() => ({}))) as { username?: string; name?: string; error?: { message?: string } };
+            if (!graphRes.ok || graphData.error) {
+              const detail = `Meta Graph API retornou erro: ${graphData.error?.message || `HTTP ${graphRes.status}`}`;
+              const updated = await hub.updateInstagramConfig({ lastTestAt: now, lastTestStatus: 'erro', lastTestDetail: detail });
+              return jsonResponse({ ...updated, ok: false, status: 'erro', detail }, 502);
+            }
+            const handle = graphData.username || ig?.accountHandle || '';
+            const detail = `Conectado via Meta Graph API oficial à conta @${handle || igId}.`;
+            const updated = await hub.updateInstagramConfig({
+              accountHandle: handle,
+              lastTestAt: now,
+              lastTestStatus: 'conectado',
+              lastTestDetail: detail,
+            });
+            return jsonResponse({ ...updated, ok: true, status: 'conectado', detail });
+          } catch (err) {
+            const detail = `Falha de rede ao consultar Meta Graph API: ${err instanceof Error ? err.message : String(err)}`;
+            const updated = await hub.updateInstagramConfig({ lastTestAt: now, lastTestStatus: 'erro', lastTestDetail: detail });
+            return jsonResponse({ ...updated, ok: false, status: 'erro', detail }, 502);
+          }
+        }
+
+        if (pathname === '/api/org/instagram/publish' && request.method === 'POST') {
+          const body = await readJsonBody<{ chainId?: string; imageUrl?: string; caption?: string }>(request);
+          const snap = await hub.getSnapshot();
+          const chain = (snap.org.chains || []).find((c) => c.id === body.chainId);
+          if (!chain || chain.stage !== 'aprovado_final') {
+            return jsonResponse({ error: 'Publicação bloqueada: a peça precisa estar 100% aprovada na cadeia (QA Visual → Diretor → Boss).' }, 400);
+          }
+          if (snap.org.instagram?.requireOwnerApprovalBeforePublish !== false && !chain.ownerConfirmed) {
+            return jsonResponse({ error: 'Confirme primeiro o recebimento na Caixa de Entregas Finais antes de publicar no Instagram.' }, 400);
+          }
+          const token = (env.INSTAGRAM_ACCESS_TOKEN || '').trim();
+          const igId = (env.INSTAGRAM_ACCOUNT_ID || '').trim();
+          if (!token || !igId) {
+            return jsonResponse(
+              {
+                error: 'Secrets INSTAGRAM_ACCESS_TOKEN e INSTAGRAM_ACCOUNT_ID não configurados na Cloudflare. Configure-os via wrangler secret put ou publique via Meta Business Suite.',
+              },
+              400
+            );
+          }
+          const imageUrl = String(body.imageUrl || '').trim();
+          const caption = String(body.caption || chain.deliverableText || chain.prompt).trim();
+          if (!/^https:\/\//i.test(imageUrl)) {
+            return jsonResponse({ error: 'Informe imageUrl pública em HTTPS para criar o container de mídia na Meta Graph API.' }, 400);
+          }
+          const createRes = await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(igId)}/media`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ image_url: imageUrl, caption, access_token: token }),
+          });
+          const createData = (await createRes.json().catch(() => ({}))) as { id?: string; error?: { message?: string } };
+          if (!createRes.ok || !createData.id) {
+            return jsonResponse({ error: createData.error?.message || 'Falha ao criar mídia na Meta Graph API.' }, 502);
+          }
+          const pubRes = await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(igId)}/media_publish`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ creation_id: createData.id, access_token: token }),
+          });
+          const pubData = (await pubRes.json().catch(() => ({}))) as { id?: string; error?: { message?: string } };
+          if (!pubRes.ok || !pubData.id) {
+            return jsonResponse({ error: pubData.error?.message || 'Falha ao publicar mídia na Meta Graph API.' }, 502);
+          }
+          await hub.updateInstagramConfig({
+            publishedCount: (snap.org.instagram?.publishedCount || 0) + 1,
+            lastTestAt: Date.now(),
+            lastTestStatus: 'conectado',
+            lastTestDetail: `Última publicação oficial confirmada (ID ${pubData.id}).`,
+          });
+          return jsonResponse({ ok: true, mediaId: pubData.id, creationId: createData.id });
         }
 
         const matPreviewMatch = pathname.match(/^\/api\/materials\/([^/]+)\/preview$/);

@@ -83,6 +83,7 @@ const PREFERRED_HIVE_ANCHORS = {
   edicao: [-4, -4],
   social: [-2, 5],
   finops: [2, -5],
+  instagram: [7, -6],
 };
 
 export const PALETA = [

@@ -84,6 +84,42 @@ export interface OrgPlaybook {
   builtIn?: boolean;
 }
 
+export type InstagramConnectionMode = 'meta_graph_api' | 'meta_business_suite' | 'openbot_browser';
+
+export interface InstagramStudioConfig {
+  accountHandle: string;
+  connectionMode: InstagramConnectionMode;
+  defaultAspect: '4:5' | '9:16' | '1:1';
+  requireOwnerApprovalBeforePublish: boolean;
+  preferAuthenticMedia: boolean;
+  qaChecklist: string[];
+  lastTestAt: number | null;
+  lastTestStatus: 'nao_testado' | 'conectado' | 'pendente_credenciais' | 'pronto_manual' | 'erro';
+  lastTestDetail: string;
+  publishedCount: number;
+}
+
+export function defaultInstagramConfig(): InstagramStudioConfig {
+  return {
+    accountHandle: '',
+    connectionMode: 'meta_graph_api',
+    defaultAspect: '4:5',
+    requireOwnerApprovalBeforePublish: true,
+    preferAuthenticMedia: true,
+    qaChecklist: [
+      'Espaçamento, alinhamento e margens seguras (sem corte no feed 4:5 ou Reels 9:16)',
+      'Fonte, hierarquia tipográfica e leitura confortável em 360px no celular',
+      'Qualidade da imagem, contraste e capturas reais do projeto (sem visual artificial)',
+      'Legenda em PT-BR natural, parágrafos curtos, sem emojis e sem promessas sem prova',
+      'Ordem das telas, capa, alt-text, conta de destino e confirmação final do Ed',
+    ],
+    lastTestAt: null,
+    lastTestStatus: 'nao_testado',
+    lastTestDetail: 'Configure a conta @handle e o método de conexão (Meta Graph API oficial ou Meta Business Suite / OpenBot).',
+    publishedCount: 0,
+  };
+}
+
 export interface ProviderQuotaTelemetry {
   provider: ProviderKind;
   accountsCount: number;
@@ -167,10 +203,26 @@ export interface OrgState {
   finopsTelemetry?: Partial<Record<ProviderKind, ProviderQuotaTelemetry>>;
   lastFailover?: FinOpsFailoverEvent | null;
   playbooks?: OrgPlaybook[];
+  instagram?: InstagramStudioConfig;
   chains: ApprovalChainItem[];
 }
 
 export const DEFAULT_PLAYBOOKS: OrgPlaybook[] = [
+  {
+    id: 'pb-instagram-completo',
+    name: 'Post Instagram (Pauta → Edição → QA → Post)',
+    hiveId: 'instagram',
+    titleTemplate: 'Pacote completo para Instagram',
+    promptTemplate:
+      'Objetivo: criar pacote completo de Instagram usando telas/fotos reais (sem cara artificial).\n' +
+      '1) Pesquisador: levantar fatos reais, gancho, referências e hashtags específicas do nicho.\n' +
+      '2) Editor: montar capa + carrossel 4:5 (1080x1350) ou Reel 9:16 + legenda PT-BR natural sem emojis.\n' +
+      '3) Revisor Visual QA: validar espaçamento, fonte legível em 360px, recorte de imagem, contraste e ortografia.\n' +
+      '4) Publicador: conferir conta de destino, ordem, alt-text e aguardar confirmação final do Ed.\n' +
+      'Tema/Projeto: [informe o projeto ou novidade]',
+    autonomous: true,
+    builtIn: true,
+  },
   {
     id: 'pb-dev-pr',
     name: 'Review de PR & Testes',
@@ -530,6 +582,111 @@ export const HIVE_TEMPLATES: HiveTemplateSpec[] = [
           { label: 'Filtrar novidades', prompt: 'Resuma em 5 bullets apenas o que exige ação prática hoje.' },
         ],
         approvalGate: 'Zero ruído; cada item tem ação e responsável sugerido.',
+      },
+    ],
+  },
+  {
+    id: 'instagram',
+    name: 'Instagram Studio',
+    shortName: 'Instagram',
+    kind: 'social',
+    accent: '#e1306c',
+    paletteIdx: 4,
+    mission: 'Produção dedicada de Instagram ponta a ponta: pesquisa de pauta, edição visual autoral com mídia real, revisão rigorosa de espaçamento/fonte/imagem e publicação segura sob confirmação.',
+    rules: [
+      'Priorizar sempre capturas reais, fotos autênticas e design editorial limpo (sem aspecto artificial).',
+      'Nenhuma peça sobe para publicação sem aprovação do Revisor Visual & QA (espaçamento, fonte, recorte, contraste e legenda PT-BR sem emojis).',
+      'Publicar diretamente apenas após aprovação da cadeia e confirmação explícita do Ed.',
+    ],
+    roles: [
+      {
+        name: 'Diretor Instagram',
+        role: 'Diretor da Colmeia Instagram — pauta, qualidade editorial e aprovação antes do Boss Master',
+        rank: 'cto',
+        provider: 'gemini',
+        model: 'gemini-4-pro',
+        effort: 'medium',
+        isCorrector: true,
+        rules: [
+          'Validar coerência entre pauta, design, legenda e posicionamento real antes de subir ao Boss Master.',
+          'Bloquear qualquer peça que não tenha passado pelo checklist completo do Revisor Visual & QA.',
+        ],
+        commands: [
+          { label: 'Aprovar pacote IG', prompt: 'Revise o pacote completo de Instagram (capa, carrossel/Reel, legenda, hashtags e relatório do QA Visual) e dê o veredito.' },
+          { label: 'Planejar semana IG', prompt: 'Monte 3 pautas de Instagram baseadas em entregas reais da semana, priorizando provas visuais fortes.' },
+        ],
+        approvalGate: 'Pacote aprovado no QA Visual, fiel aos fatos e pronto para confirmação final do Ed.',
+      },
+      {
+        name: 'Pesquisador IG',
+        role: 'Pesquisa de Pauta, Referências, Empresas Verificadas e Fatos Reais do Projeto',
+        rank: 'specialist',
+        provider: 'gemini',
+        model: 'gemini-3.8-flash',
+        effort: 'low',
+        rules: [
+          'Coletar fatos reais do projeto, telas verdadeiras, vocabulário do nicho, perfis oficiais verificados e hashtags específicas.',
+          'Nunca inventar métricas, clientes ou parcerias; registrar fontes e data em pesquisa.md.',
+        ],
+        commands: [
+          { label: 'Pesquisar pauta IG', prompt: 'Pesquise ganchos, linguagem do nicho, empresas oficiais verificadas e 6 hashtags específicas para este tema.' },
+          { label: 'Levantar provas reais', prompt: 'Liste quais telas, números reais e fluxos do projeto devem aparecer no carrossel ou Reel.' },
+        ],
+        approvalGate: 'Briefing enxuto com fatos comprovados, gancho específico e referências reais.',
+      },
+      {
+        name: 'Editor & Designer IG',
+        role: 'Edição de Capas, Carrosséis 4:5, Reels 9:16, Stories e Legenda Natural PT-BR',
+        rank: 'specialist',
+        provider: 'gemini',
+        model: 'gemini-4-pro',
+        effort: 'medium',
+        isCorrector: false,
+        rules: [
+          'Usar mídia e capturas reais em alta nitidez, 1 ideia por página, margens seguras e tipografia legível em 360px.',
+          'Redigir legenda direta em PT-BR sem emojis, sem clichês genéricos e com áudio instrumental limpo em Reels/Stories.',
+        ],
+        commands: [
+          { label: 'Montar carrossel 4:5', prompt: 'Crie o roteiro visual página a página (1080x1350) com capa forte, foco no detalhe real e legenda limpa.' },
+          { label: 'Roteiro Reel + Story', prompt: 'Estruture um Reel 9:16 objetivo + 4 stories em sequência com leitura confortável sem som.' },
+        ],
+        approvalGate: 'Arquivos finais em proporção exata, mídia real nítida e legenda revisada.',
+      },
+      {
+        name: 'Revisor Visual QA IG',
+        role: 'Conferência Rigorosa de Espaçamento, Fonte, Imagem, Contraste, Legenda e Zero Vazamentos',
+        rank: 'lead',
+        provider: 'codex',
+        model: 'gpt-6.2-sol',
+        effort: 'high',
+        isCorrector: true,
+        rules: [
+          'Auditar obrigatoriamente: espaçamento, margens seguras, tamanho e hierarquia da fonte em 360px, nitidez/recorte da imagem e contraste WCAG.',
+          'Conferir ortografia PT-BR, ausência de emojis/clichês de IA, ausência de dados privados e correspondência exata entre legenda e telas.',
+          'Se qualquer item falhar, reprovar com ponto exato e devolver imediatamente para o Editor & Designer IG.',
+        ],
+        commands: [
+          { label: 'Auditar espaçamento/fonte', prompt: 'Execute o checklist completo de QA Visual (espaçamento, fonte em 360px, recorte de imagem, contraste, ortografia e privacidade) e emita VEREDITO: APROVADO ou REPROVADO.' },
+        ],
+        approvalGate: '5/5 itens do checklist visual e editorial aprovados sem sobreposição, corte ou erro de texto.',
+      },
+      {
+        name: 'Publicador & Conexão IG',
+        role: 'Conexão Instagram Business (Meta Graph API / Business Suite), Prévia, Alt-Text e Postagem Confirmada',
+        rank: 'specialist',
+        provider: 'codex',
+        model: 'gpt-6-luna',
+        effort: 'low',
+        isCorrector: false,
+        rules: [
+          'Confirmar conta de destino, ordem exata do carrossel, capa, texto alternativo (alt-text) e legenda antes de qualquer envio.',
+          'NUNCA publicar sem aprovação final da cadeia e confirmação explícita do Ed; registrar URL publicada no manifesto para evitar duplicidade.',
+        ],
+        commands: [
+          { label: 'Checklist pré-postagem', prompt: 'Confira conta de destino, conexão ativa, ordem das mídias, capa, alt-text e legenda antes de pedir o OK final do Ed.' },
+          { label: 'Preparar publicação', prompt: 'Valide se a conexão oficial está pronta e gere o manifesto de pré-publicação com status honesto.' },
+        ],
+        approvalGate: 'Conexão validada, prévia conferida, aprovação do Ed registrada e URL confirmada após envio.',
       },
     ],
   },

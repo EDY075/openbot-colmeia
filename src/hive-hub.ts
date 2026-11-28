@@ -28,6 +28,7 @@ import {
   createInitialOrgState,
   DEFAULT_PLAYBOOKS,
   defaultFinOpsPolicy,
+  defaultInstagramConfig,
   ESSENTIAL_ORG_BLUEPRINTS,
   findRelatedApprovedDeliverables,
   HIVE_TEMPLATES,
@@ -41,6 +42,7 @@ import {
   type ApprovalStage,
   type FinOpsPolicy,
   type HiveLink,
+  type InstagramStudioConfig,
   type MiniHive,
   type MiniHiveKind,
   type OrgPlaybook,
@@ -1829,6 +1831,7 @@ export class HiveHub extends DurableObject<Env> {
       orchestratorId: orchestrator?.id || null,
       org: {
         ...orgState,
+        instagram: orgState.instagram || defaultInstagramConfig(),
         playbooks,
         budgetStatus,
         templates: HIVE_TEMPLATES,
@@ -3022,8 +3025,12 @@ export class HiveHub extends DurableObject<Env> {
     const name = (input.name?.trim() || tpl?.name || '').trim();
     if (!name) throw new Error('Informe o nome da mini-colmeia ou escolha um template.');
 
-    const id = generateId('hive');
-    const anchor = pickNextCustomHiveAnchor(org.hives);
+    const id =
+      tpl?.id === 'instagram' && !org.hives.some((h) => h.id === 'instagram')
+        ? 'instagram'
+        : generateId('hive');
+    const anchor: [number, number] =
+      id === 'instagram' ? [7, -6] : pickNextCustomHiveAnchor(org.hives);
     const parentHiveId = input.parentHiveId === null ? null : input.parentHiveId || 'conselho';
     const hive: MiniHive = {
       id,
@@ -3046,10 +3053,33 @@ export class HiveHub extends DurableObject<Env> {
         id: generateId('lnk'),
         fromHiveId: parentHiveId,
         toHiveId: id,
-        label: `Plano Master → ${hive.shortName}`,
+        label: id === 'instagram' ? 'Boss Master → Dir. Instagram' : `Plano Master → ${hive.shortName}`,
         color: hive.accent,
         kind: 'hierarchy',
       });
+    }
+    if (id === 'instagram') {
+      if (org.hives.some((h) => h.id === 'edicao')) {
+        org.links.push({
+          id: 'lnk-edit-instagram',
+          fromHiveId: 'edicao',
+          toHiveId: 'instagram',
+          label: 'Reels & Cortes → Instagram',
+          color: '#fb923c',
+          kind: 'handoff',
+        });
+      }
+      if (org.hives.some((h) => h.id === 'social')) {
+        org.links.push({
+          id: 'lnk-ig-social',
+          fromHiveId: 'instagram',
+          toHiveId: 'social',
+          label: 'Calendário & Cross-post',
+          color: '#e1306c',
+          kind: 'review',
+        });
+      }
+      if (!org.instagram) org.instagram = defaultInstagramConfig();
     }
 
     const createdAgents: string[] = [];
@@ -3329,6 +3359,39 @@ export class HiveHub extends DurableObject<Env> {
     const compact = compactPromptForDispatch(prompt);
     const relatedDeliverables = findRelatedApprovedDeliverables(prompt, org.chains || [], 3);
     return { ok: true, ...compact, relatedDeliverables };
+  }
+
+  async updateInstagramConfig(patch: Partial<InstagramStudioConfig>) {
+    const org = this.readOrgState();
+    const cur = org.instagram || defaultInstagramConfig();
+    if (patch.accountHandle !== undefined) {
+      cur.accountHandle = String(patch.accountHandle || '').trim().replace(/^@+/, '').slice(0, 40);
+    }
+    if (patch.connectionMode && ['meta_graph_api', 'meta_business_suite', 'openbot_browser'].includes(patch.connectionMode)) {
+      cur.connectionMode = patch.connectionMode;
+    }
+    if (patch.defaultAspect && ['4:5', '9:16', '1:1'].includes(patch.defaultAspect)) {
+      cur.defaultAspect = patch.defaultAspect;
+    }
+    if (typeof patch.requireOwnerApprovalBeforePublish === 'boolean') {
+      cur.requireOwnerApprovalBeforePublish = patch.requireOwnerApprovalBeforePublish;
+    }
+    if (typeof patch.preferAuthenticMedia === 'boolean') {
+      cur.preferAuthenticMedia = patch.preferAuthenticMedia;
+    }
+    if (Array.isArray(patch.qaChecklist)) {
+      cur.qaChecklist = patch.qaChecklist.map((s) => String(s).trim()).filter(Boolean).slice(0, 12);
+    }
+    if (patch.lastTestStatus) cur.lastTestStatus = patch.lastTestStatus;
+    if (patch.lastTestDetail !== undefined) cur.lastTestDetail = String(patch.lastTestDetail || '').slice(0, 320);
+    if (typeof patch.lastTestAt === 'number') cur.lastTestAt = patch.lastTestAt;
+    if (typeof patch.publishedCount === 'number') cur.publishedCount = Math.max(0, patch.publishedCount);
+    org.instagram = cur;
+    const igHive = org.hives.find((h) => h.id === 'instagram');
+    if (igHive) this.enqueueOrgHiveSync(igHive, org);
+    this.persistOrgState();
+    await this.broadcastSnapshot();
+    return { ok: true, instagram: cur, snapshot: await this.getSnapshot() };
   }
 
   async getMaterialPreview(materialId: string) {

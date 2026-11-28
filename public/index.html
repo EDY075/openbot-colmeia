@@ -1370,6 +1370,7 @@
         <button class="studio-tab-btn active" data-org-tab="templates" type="button">Templates & Criar</button>
         <button class="studio-tab-btn" data-org-tab="links" type="button">Fios 3D</button>
         <button class="studio-tab-btn" data-org-tab="finops" type="button">Diretor FinOps</button>
+        <button class="studio-tab-btn" data-org-tab="instagram" type="button">Instagram</button>
       </div>
 
       <div id="org-pane-templates" class="studio-pane">
@@ -1479,6 +1480,55 @@
             Leitura em tempo real das contas e limites reportados pelo Bridge Local (sem expor tokens). Quando um provedor fica limitado (&le; 10%), o Diretor FinOps faz failover automático.
           </p>
           <div id="finops-telemetry-box" class="org-list"></div>
+        </div>
+      </div>
+
+      <div id="org-pane-instagram" class="studio-pane hidden">
+        <form id="form-instagram-config" class="card">
+          <h4 style="color:#f472b6;">Instagram Studio · Conexão &amp; QA Visual</h4>
+          <p style="margin:0 0 8px; font-size:11px; color:var(--muted); line-height:1.45;">
+            Configure a conta e o método de publicação oficial da colmeia de Instagram. Os tokens ficam protegidos em segredos da Cloudflare (nunca no código) e nenhuma postagem sai sem aprovação do Revisor Visual &amp; QA + sua confirmação.
+          </p>
+          <div class="field-grid">
+            <div class="field">
+              <label for="ig-account-handle">Perfil de destino (@handle)</label>
+              <input id="ig-account-handle" type="text" placeholder="Ex.: seu_perfil_oficial">
+            </div>
+            <div class="field">
+              <label for="ig-default-aspect">Formato padrão</label>
+              <select id="ig-default-aspect">
+                <option value="4:5">Feed 4:5 (1080×1350)</option>
+                <option value="9:16">Reels / Stories 9:16 (1080×1920)</option>
+                <option value="1:1">Quadrado 1:1 (1080×1080)</option>
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <label for="ig-connection-mode">Modo de conexão / publicação</label>
+            <select id="ig-connection-mode">
+              <option value="meta_graph_api">Meta Graph API oficial (Instagram Business via Wrangler Secrets)</option>
+              <option value="meta_business_suite">Meta Business Suite (pacote pronto + agendamento oficial)</option>
+              <option value="openbot_browser">Sessão autenticada do navegador via OpenBot local</option>
+            </select>
+          </div>
+          <label class="chk-row">
+            <input id="ig-prefer-authentic" type="checkbox" checked>
+            <span>Priorizar telas/fotos reais e design editorial limpo (sem aspecto artificial)</span>
+          </label>
+          <label class="chk-row">
+            <input id="ig-require-owner" type="checkbox" checked>
+            <span>Exigir aprovação do Revisor Visual QA + confirmação final do Ed antes de postar</span>
+          </label>
+          <div id="ig-connection-status" style="margin-top:8px; font-size:11px; padding:8px 10px; border-radius:10px; background:rgba(225,48,108,.08); border:1px solid rgba(225,48,108,.28);"></div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">
+            <button class="btn primary sm" type="submit">Salvar configuração</button>
+            <button id="btn-test-ig-connection" class="btn cyan sm" type="button">Testar conexão</button>
+            <button id="btn-new-ig-demand" class="btn sm" type="button">Nova postagem Instagram</button>
+          </div>
+        </form>
+        <div class="card" style="margin-top:10px;">
+          <h4>Checklist obrigatório do Revisor Visual &amp; QA</h4>
+          <ul id="ig-qa-checklist" style="margin:6px 0 0 16px; padding:0; font-size:11.5px; color:var(--text); line-height:1.55;"></ul>
         </div>
       </div>
     </div>

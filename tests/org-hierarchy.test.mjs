@@ -302,3 +302,15 @@ test('Fase 3: Teto diário FinOps ativa modo economia automaticamente ao bater 1
   assert.equal(plan.mode, 'economia');
   assert.equal(plan.effort, 'low');
 });
+
+test('Instagram Studio: template dedicado possui os 5 cargos (Diretor, Pesquisador, Editor, Revisor Visual QA e Publicador) + Playbook', () => {
+  const igTpl = HIVE_TEMPLATES.find((t) => t.id === 'instagram');
+  assert.ok(igTpl, 'template instagram deve existir em HIVE_TEMPLATES');
+  assert.equal(igTpl.roles.length, 5);
+  assert.ok(igTpl.roles.some((r) => r.rank === 'cto' && /Diretor Instagram/i.test(r.name)));
+  assert.ok(igTpl.roles.some((r) => /Pesquisador/i.test(r.name)));
+  assert.ok(igTpl.roles.some((r) => /Editor/i.test(r.name)));
+  assert.ok(igTpl.roles.some((r) => r.rank === 'lead' && r.isCorrector && /Revisor Visual/i.test(r.name)));
+  assert.ok(igTpl.roles.some((r) => /Publicador/i.test(r.name)));
+  assert.ok(DEFAULT_PLAYBOOKS.some((p) => p.id === 'pb-instagram-completo'));
+});

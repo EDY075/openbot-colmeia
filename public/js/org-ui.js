@@ -357,7 +357,7 @@ export function createOrgController(ctx) {
     document.querySelectorAll('[data-org-tab]').forEach((b) => {
       b.classList.toggle('active', b.dataset.orgTab === activeOrgModalTab);
     });
-    ['templates', 'links', 'finops'].forEach((t) => {
+    ['templates', 'links', 'finops', 'instagram'].forEach((t) => {
       $(`org-pane-${t}`)?.classList.toggle('hidden', t !== activeOrgModalTab);
     });
 
@@ -507,6 +507,35 @@ export function createOrgController(ctx) {
                 </div>`;
             })
             .join('');
+      }
+    }
+
+    // Sub-aba 4: Instagram Studio (Conexão + Checklist de QA Visual)
+    const ig = org.instagram;
+    if (ig) {
+      if ($('ig-account-handle')) $('ig-account-handle').value = ig.accountHandle || '';
+      if ($('ig-default-aspect')) $('ig-default-aspect').value = ig.defaultAspect || '4:5';
+      if ($('ig-connection-mode')) $('ig-connection-mode').value = ig.connectionMode || 'meta_graph_api';
+      if ($('ig-prefer-authentic')) $('ig-prefer-authentic').checked = ig.preferAuthenticMedia !== false;
+      if ($('ig-require-owner')) $('ig-require-owner').checked = ig.requireOwnerApprovalBeforePublish !== false;
+      const stBox = $('ig-connection-status');
+      if (stBox) {
+        const badgeMap = {
+          conectado: ['ok', 'Conectado'],
+          pronto_manual: ['ok', 'Pronto p/ envio'],
+          pendente_credenciais: ['warn', 'Faltam secrets Meta'],
+          erro: ['err', 'Erro na conexão'],
+          nao_testado: ['warn', 'Não testado'],
+        };
+        const [cls, lbl] = badgeMap[ig.lastTestStatus] || ['warn', 'Não testado'];
+        stBox.innerHTML = `<div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:4px;">
+          <strong>Status da conexão ${ig.accountHandle ? `(@${esc(ig.accountHandle)})` : ''}</strong>
+          <span class="badge ${cls}">${esc(lbl)}</span>
+        </div><div style="color:var(--muted);">${esc(ig.lastTestDetail || '')}</div>`;
+      }
+      const chkList = $('ig-qa-checklist');
+      if (chkList) {
+        chkList.innerHTML = (ig.qaChecklist || []).map((item) => `<li>${esc(item)}</li>`).join('');
       }
     }
   }
@@ -767,6 +796,50 @@ export function createOrgController(ctx) {
       } catch (err) {
         showToast(err.message);
       }
+    });
+
+    $('form-instagram-config')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        const res = await api('/api/org/instagram', {
+          method: 'PATCH',
+          body: JSON.stringify({
+            accountHandle: $('ig-account-handle')?.value.trim() || '',
+            defaultAspect: $('ig-default-aspect')?.value || '4:5',
+            connectionMode: $('ig-connection-mode')?.value || 'meta_graph_api',
+            preferAuthenticMedia: $('ig-prefer-authentic') ? $('ig-prefer-authentic').checked : true,
+            requireOwnerApprovalBeforePublish: $('ig-require-owner') ? $('ig-require-owner').checked : true,
+          }),
+        });
+        if (res.snapshot) applySnapshot(res.snapshot);
+        renderOrgStudioModal();
+        showToast('Configuração do Instagram Studio salva!');
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    $('btn-test-ig-connection')?.addEventListener('click', async () => {
+      const btn = $('btn-test-ig-connection');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/org/instagram/test-connection', { method: 'POST', body: '{}' });
+        if (res.snapshot) applySnapshot(res.snapshot);
+        renderOrgStudioModal();
+        showToast(res.detail || 'Teste de conexão concluído.');
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    $('btn-new-ig-demand')?.addEventListener('click', () => {
+      closeOrgStudioModal();
+      activeHiveId = 'instagram';
+      openNewChainModal();
+      const pbBtn = $('chain-playbooks-bar')?.querySelector('[data-apply-playbook="pb-instagram-completo"]');
+      pbBtn?.click();
     });
 
     $('btn-close-council')?.addEventListener('click', closeCouncilModal);
