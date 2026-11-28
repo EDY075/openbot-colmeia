@@ -424,6 +424,18 @@
           <input id="chk-shadows" type="checkbox" checked>
           <span>Sombras 3D dinâmicas (desligue para FPS máximo)</span>
         </label>
+        <label class="chk-row">
+          <input id="chk-adaptive-fps" type="checkbox" checked>
+          <span>Economia inteligente de GPU/bateria em repouso (Adaptive FPS)</span>
+        </label>
+        <label class="chk-row">
+          <input id="chk-show-org-links" type="checkbox" checked>
+          <span>Mostrar fios 3D conectando mini-colmeias</span>
+        </label>
+        <label class="chk-row">
+          <input id="chk-notify-deliveries" type="checkbox" checked>
+          <span>Som sutil e notificação nativa ao liberar Entrega Final</span>
+        </label>
       </div>
 
       <div class="card">
@@ -1448,6 +1460,17 @@
             <input id="finops-sec-high" type="checkbox" checked>
             <span>Garantir esforço Alto/Max em Blue Team, Red Team e revisão de PR</span>
           </label>
+          <div class="field-grid" style="margin-top:8px;">
+            <div class="field" style="margin-bottom:0;">
+              <label for="finops-daily-budget">Teto diário (US$/dia · 0 = sem limite)</label>
+              <input id="finops-daily-budget" type="number" min="0" max="10000" step="1" value="25">
+            </div>
+            <label class="chk-row" style="align-self:end; margin-bottom:4px;">
+              <input id="finops-auto-budget" type="checkbox" checked>
+              <span>Forçar Economia ao bater 100%</span>
+            </label>
+          </div>
+          <div id="finops-budget-box" style="margin-top:8px;"></div>
           <button class="btn primary sm" type="submit" style="margin-top:8px;">Salvar política FinOps</button>
         </form>
         <div class="card" style="margin-top:10px;">
@@ -1501,6 +1524,10 @@
         </button>
       </div>
       <div class="field">
+        <label>Playbooks em 1 clique</label>
+        <div id="chain-playbooks-bar" style="display:flex; gap:5px; flex-wrap:wrap; margin-top:4px;"></div>
+      </div>
+      <div class="field">
         <label for="chain-hive-select">Mini-Colmeia responsável</label>
         <select id="chain-hive-select"></select>
       </div>
@@ -1509,8 +1536,15 @@
         <input id="chain-title-input" type="text" placeholder="Ex.: Auditar autenticação e corrigir PR">
       </div>
       <div class="field">
-        <label for="chain-prompt-input">Pedido detalhado</label>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+          <label for="chain-prompt-input" style="margin:0;">Pedido detalhado</label>
+          <div style="display:flex; gap:4px;">
+            <button id="btn-compact-chain-prompt" class="btn sm" type="button" title="Remove verbosidade e busca entregas aprovadas parecidas">Compactar &amp; Reaproveitar</button>
+            <button id="btn-save-playbook" class="btn sm" type="button" title="Salvar este briefing como playbook reutilizável">Salvar playbook</button>
+          </div>
+        </div>
         <textarea id="chain-prompt-input" rows="3" placeholder="Descreva o que a mini-colmeia precisa produzir e validar..." required></textarea>
+        <div id="chain-related-deliverables" style="margin-top:6px;"></div>
       </div>
       <label class="chk-row">
         <input id="chain-dispatch-openbot" type="checkbox" checked>

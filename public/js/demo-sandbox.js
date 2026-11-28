@@ -279,7 +279,13 @@ export function createDemoSandboxSnapshot() {
       hives,
       links,
       profiles,
-      finops: { mode: 'equilibrado', autoEscalateOnReject: true, preferEconomyForSimple: true, maxEffortForSecurityAndPR: true, directorAgentId: 'demo-fin-cto' },
+      finops: { mode: 'equilibrado', autoEscalateOnReject: true, preferEconomyForSimple: true, maxEffortForSecurityAndPR: true, directorAgentId: 'demo-fin-cto', dailyBudgetUsd: 25, autoEconomyOnBudget: true },
+      budgetStatus: { spentUsd24h: 0.14, dailyBudgetUsd: 25, pctUsed: 1, alertLevel: 'ok' },
+      playbooks: [
+        { id: 'pb-dev-pr', name: 'Review de PR & Testes', hiveId: 'dev', titleTemplate: 'Revisar PR e validar testes', promptTemplate: 'Objetivo: revisar diff/PR, rodar testes e listar ajustes objetivos antes do merge.', autonomous: true, builtIn: true },
+        { id: 'pb-sec-owasp', name: 'Auditoria OWASP (Red → Blue)', hiveId: 'blue-team', titleTemplate: 'Auditoria OWASP e hardening', promptTemplate: 'Objetivo: auditar autenticação, controle de acesso e headers de segurança (OWASP Top 10).', autonomous: true, builtIn: true },
+        { id: 'pb-aula-prof', name: 'Plano de Aula 50 min + Gabarito', hiveId: 'professora-demo', titleTemplate: 'Plano de aula + exercícios revisados', promptTemplate: 'Objetivo: criar plano de aula de 50 min + 6 questões progressivas com gabarito conferido.', autonomous: true, builtIn: true },
+      ],
       finopsTelemetry: {
         codex: { provider: 'codex', accountsCount: 8, healthyAccounts: 8, avgQuotaPct: 92, measuredCostUsd24h: 0.084, measuredTokens24h: 48200, activeTurns: 2, recentRateLimitErrors: 0, status: 'saudavel', updatedAt: now, source: 'demo-sandbox' },
         gemini: { provider: 'gemini', accountsCount: 2, healthyAccounts: 2, avgQuotaPct: 88, measuredCostUsd24h: 0.032, measuredTokens24h: 26800, activeTurns: 1, recentRateLimitErrors: 0, status: 'saudavel', updatedAt: now, source: 'demo-sandbox' },

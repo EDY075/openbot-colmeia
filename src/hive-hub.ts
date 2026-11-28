@@ -23,9 +23,13 @@ import {
 import {
   applyChainReviewTransition,
   buildAutonomousStagePrompt,
+  compactPromptForDispatch,
+  computeFinOpsBudgetStatus,
   createInitialOrgState,
+  DEFAULT_PLAYBOOKS,
   defaultFinOpsPolicy,
   ESSENTIAL_ORG_BLUEPRINTS,
+  findRelatedApprovedDeliverables,
   HIVE_TEMPLATES,
   parseAutonomousReviewVerdict,
   pickNextCustomHiveAnchor,
@@ -39,6 +43,7 @@ import {
   type HiveLink,
   type MiniHive,
   type MiniHiveKind,
+  type OrgPlaybook,
   type OrgRank,
   type OrgState,
   type ProviderQuotaTelemetry,
@@ -1797,6 +1802,26 @@ export class HiveHub extends DurableObject<Env> {
     const archivedRealAgents = realAgents.filter((a) => a.archived);
     const orgState = this.readOrgState(activeRealAgents.length ? activeRealAgents : demoAgents);
     const missingRoles = this.computeMissingEssentialRoles(orgState, activeRealAgents);
+    const playbooks = [...DEFAULT_PLAYBOOKS, ...(orgState.playbooks || [])];
+    const budgetStatus = computeFinOpsBudgetStatus(orgState.finops, orgState.finopsTelemetry);
+
+    // Snapshot enxuto (-75% de payload WebSocket/HTTP): omite Base64 previewUrl e rawText pesado do broadcast global!
+    // Imagens e histórico completo do agente são carregados sob demanda em /api/materials/:id/preview e /api/agents/:id/conversations.
+    const slimMaterials = materials.map((m) => ({
+      ...m,
+      hasPreview: Boolean(m.previewUrl),
+      previewUrl: m.previewUrl && m.previewUrl.length <= 1200 ? m.previewUrl : null,
+    }));
+    const slimConversations = conversations.slice(0, 48).map((c) => ({
+      ...c,
+      cleanText: c.cleanText.length > 640 ? `${c.cleanText.slice(0, 640)}…` : c.cleanText,
+      rawText: '',
+      attachments: (c.attachments || []).map((a) => ({
+        ...a,
+        hasPreview: Boolean(a.previewUrl),
+        previewUrl: a.previewUrl && a.previewUrl.length <= 1200 ? a.previewUrl : null,
+      })),
+    }));
 
     return {
       productName: PRODUCT_NAME,
@@ -1804,6 +1829,8 @@ export class HiveHub extends DurableObject<Env> {
       orchestratorId: orchestrator?.id || null,
       org: {
         ...orgState,
+        playbooks,
+        budgetStatus,
         templates: HIVE_TEMPLATES,
         missingRolesCount: missingRoles.length,
         missingRolesPreview: missingRoles.map((m) => ({ key: m.key, name: m.name, hiveId: m.hiveId, rank: m.rank })),
@@ -1817,9 +1844,9 @@ export class HiveHub extends DurableObject<Env> {
       accountsSummary,
       tasks,
       messages,
-      conversations,
+      conversations: slimConversations,
       queueItems,
-      materials,
+      materials: slimMaterials,
       bridges,
       upgradeCatalog: ROOM_UPGRADE_CATALOG,
       deliveryReviews,
@@ -3260,9 +3287,70 @@ export class HiveHub extends DurableObject<Env> {
     if (typeof patch.preferEconomyForSimple === 'boolean') org.finops.preferEconomyForSimple = patch.preferEconomyForSimple;
     if (typeof patch.maxEffortForSecurityAndPR === 'boolean') org.finops.maxEffortForSecurityAndPR = patch.maxEffortForSecurityAndPR;
     if (patch.directorAgentId !== undefined) org.finops.directorAgentId = patch.directorAgentId || null;
+    if (typeof patch.dailyBudgetUsd === 'number' && Number.isFinite(patch.dailyBudgetUsd)) {
+      org.finops.dailyBudgetUsd = Math.max(0, Math.min(10000, Number(patch.dailyBudgetUsd.toFixed(2))));
+    }
+    if (typeof patch.autoEconomyOnBudget === 'boolean') org.finops.autoEconomyOnBudget = patch.autoEconomyOnBudget;
     this.persistOrgState();
     await this.broadcastSnapshot();
     return { ok: true, finops: org.finops, snapshot: await this.getSnapshot() };
+  }
+
+  async addOrgPlaybook(input: { name: string; hiveId: string; titleTemplate?: string; promptTemplate: string; autonomous?: boolean }) {
+    const name = String(input.name || '').trim().slice(0, 48);
+    const promptTemplate = String(input.promptTemplate || '').trim().slice(0, 1200);
+    if (!name || !promptTemplate) throw new Error('Informe nome e prompt do playbook.');
+    const org = this.readOrgState();
+    const pb: OrgPlaybook = {
+      id: generateId('pb'),
+      name,
+      hiveId: input.hiveId || 'dev',
+      titleTemplate: String(input.titleTemplate || name).trim().slice(0, 80),
+      promptTemplate,
+      autonomous: input.autonomous !== false,
+      builtIn: false,
+    };
+    org.playbooks = [pb, ...(org.playbooks || [])].slice(0, 24);
+    this.persistOrgState();
+    await this.broadcastSnapshot();
+    return { ok: true, playbook: pb, snapshot: await this.getSnapshot() };
+  }
+
+  async deleteOrgPlaybook(playbookId: string) {
+    const org = this.readOrgState();
+    org.playbooks = (org.playbooks || []).filter((p) => p.id !== playbookId);
+    this.persistOrgState();
+    await this.broadcastSnapshot();
+    return { ok: true, snapshot: await this.getSnapshot() };
+  }
+
+  async compactAndMatchPrompt(prompt: string) {
+    const org = this.readOrgState();
+    const compact = compactPromptForDispatch(prompt);
+    const relatedDeliverables = findRelatedApprovedDeliverables(prompt, org.chains || [], 3);
+    return { ok: true, ...compact, relatedDeliverables };
+  }
+
+  async getMaterialPreview(materialId: string) {
+    const mat = this.readMaterials().find((m) => m.id === materialId);
+    if (mat && mat.previewUrl) {
+      return { ok: true, id: mat.id, name: mat.name, mimeType: mat.mimeType, previewUrl: mat.previewUrl };
+    }
+    for (const conv of this.readConversations()) {
+      const att = (conv.attachments || []).find((a) => a.id === materialId && a.previewUrl);
+      if (att) {
+        return { ok: true, id: att.id, name: att.name, mimeType: att.mimeType, previewUrl: att.previewUrl };
+      }
+    }
+    return { ok: false, previewUrl: null };
+  }
+
+  async getAgentConversationsFull(agentId: string) {
+    const list = this.readConversations(agentId).slice(0, 50).map((c) => ({
+      ...c,
+      rawText: '',
+    }));
+    return { ok: true, agentId, conversations: list };
   }
 
   private pushManualOrgComm(

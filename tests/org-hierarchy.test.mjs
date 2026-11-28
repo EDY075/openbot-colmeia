@@ -3,8 +3,12 @@ import assert from 'node:assert/strict';
 import {
   applyChainReviewTransition,
   buildAutonomousStagePrompt,
+  compactPromptForDispatch,
+  computeFinOpsBudgetStatus,
   createInitialOrgState,
+  DEFAULT_PLAYBOOKS,
   defaultFinOpsPolicy,
+  findRelatedApprovedDeliverables,
   HIVE_TEMPLATES,
   parseAutonomousReviewVerdict,
   reconcileOrgWithAgents,
@@ -227,4 +231,74 @@ test('Fase 2 (B3): Diretor FinOps faz failover automático quando provedor prefe
   assert.equal(plan.provider, 'codex');
   assert.equal(plan.failoverApplied, true);
   assert.match(plan.rationale, /Failover automático FinOps/i);
+});
+
+test('Fase 3: Compactador real de prompt, busca de entregas aprovadas e Playbooks padrão', () => {
+  assert.ok(DEFAULT_PLAYBOOKS.length >= 5);
+  const raw = 'Por favor, se puder, gostaria que você pudesse revisar o endpoint https://api.exemplo.com/auth entendeu? Basicamente validar JWT e CORS, tá bom?\nPor favor, se puder, revisar o endpoint https://api.exemplo.com/auth validar JWT e CORS';
+  const res = compactPromptForDispatch(raw);
+  assert.ok(res.savedCharsPct > 15, `esperava economia > 15%, obteve ${res.savedCharsPct}%`);
+  assert.match(res.compacted, /https:\/\/api\.exemplo\.com\/auth/);
+
+  const related = findRelatedApprovedDeliverables('Precisamos criar um plano de aula de energia renovavel com gabarito', [
+    {
+      id: 'c-ok',
+      title: 'Plano de Aula: Energia Renovável + Gabarito',
+      prompt: 'Plano de aula',
+      hiveId: 'professora',
+      hiveName: 'Equipe de Professora',
+      originTaskId: null,
+      stage: 'aprovado_final',
+      status: 'aprovado_final',
+      executorId: null,
+      executorName: 'Lia',
+      squadLeadId: null,
+      squadLeadName: 'Beatriz',
+      ctoId: null,
+      ctoName: 'Clara',
+      bossId: null,
+      bossName: 'Orion',
+      finopsPlan: recommendModelForChain({ prompt: 'aula', hiveKind: 'education', policy: defaultFinOpsPolicy() }),
+      reworkCount: 0,
+      deliverableText: 'Aula de 50 minutos sobre energia renovável com 6 exercícios e gabarito conferido.',
+      ownerConfirmed: false,
+      history: [],
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ]);
+  assert.equal(related.length, 1);
+  assert.equal(related[0].chainId, 'c-ok');
+});
+
+test('Fase 3: Teto diário FinOps ativa modo economia automaticamente ao bater 100%', () => {
+  const policy = { ...defaultFinOpsPolicy(), mode: 'max_qualidade', dailyBudgetUsd: 10, autoEconomyOnBudget: true };
+  const telemetry = {
+    codex: {
+      provider: 'codex',
+      accountsCount: 4,
+      healthyAccounts: 4,
+      avgQuotaPct: 90,
+      measuredCostUsd24h: 12.5,
+      measuredTokens24h: 500000,
+      activeTurns: 0,
+      recentRateLimitErrors: 0,
+      status: 'saudavel',
+      updatedAt: Date.now(),
+      source: 'test',
+    },
+  };
+  const status = computeFinOpsBudgetStatus(policy, telemetry);
+  assert.equal(status.alertLevel, 'limite');
+  assert.equal(status.pctUsed, 125);
+
+  const plan = recommendModelForChain({
+    prompt: 'Ajustar cor do botão no rodapé',
+    hiveKind: 'dev',
+    policy,
+    telemetry,
+  });
+  assert.equal(plan.budgetGuarded, true);
+  assert.equal(plan.mode, 'economia');
+  assert.equal(plan.effort, 'low');
 });

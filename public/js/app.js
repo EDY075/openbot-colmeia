@@ -974,6 +974,70 @@ async function enterHive() {
   connectWebSocket();
 }
 
+const materialPreviewCache = new Map();
+const LAZY_IMG_PLACEHOLDER = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="100%" height="100%" fill="#11162a"/><text x="50%" y="52%" dominant-baseline="middle" text-anchor="middle" fill="#94a3b8" font-family="sans-serif" font-size="11">Carregando imagem...</text></svg>');
+
+function hydrateLazyMaterialPreviews(container) {
+  if (!container || state.demoMode) return;
+  container.querySelectorAll('img.lazy-mat-img[data-mat-id]').forEach(async (img) => {
+    const id = img.dataset.matId;
+    if (!id || img.dataset.loaded === '1') return;
+    img.dataset.loaded = '1';
+    if (materialPreviewCache.has(id)) {
+      const cached = materialPreviewCache.get(id);
+      if (cached) img.src = cached;
+      return;
+    }
+    try {
+      const res = await fetch(`/api/materials/${encodeURIComponent(id)}/preview`, { credentials: 'include' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data?.previewUrl) {
+        materialPreviewCache.set(id, data.previewUrl);
+        img.src = data.previewUrl;
+      }
+    } catch {}
+  });
+}
+
+function playDeliveryChime() {
+  if (localStorage.getItem('colmeia_notify_deliveries') === '0') return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const notes = [587.33, 880.0, 1174.66]; // D5 -> A5 -> D6 (acorde suave e limpo)
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      const t0 = ctx.currentTime + idx * 0.08;
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.exponentialRampToValueAtTime(0.08, t0 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.45);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.48);
+    });
+  } catch {}
+}
+
+function notifyFinalDelivery(title, hiveName) {
+  playDeliveryChime();
+  showToast(`Entrega final aprovada (${hiveName || 'Colmeia'}): ${title}`);
+  if (localStorage.getItem('colmeia_notify_deliveries') === '0') return;
+  try {
+    if ('Notification' in window && Notification.permission === 'granted') {
+      new Notification('Colmeia Office · Entrega Final Aprovada', {
+        body: `${hiveName ? `[${hiveName}] ` : ''}${title}`,
+        icon: '/icons/icon-192.png',
+      });
+    }
+  } catch {}
+}
+
 function connectWebSocket() {
   if (state.ws && state.ws.readyState <= 1) return;
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -989,6 +1053,9 @@ function connectWebSocket() {
       const msg = JSON.parse(ev.data);
       if (msg.type === 'snapshot') applySnapshot(msg.data);
       else if (msg.type === 'beam' && colmeia) colmeia.disparaFeixe(msg.fromCell, msg.toCell, msg.kind);
+      else if (msg.type === 'chain_final_delivered') {
+        notifyFinalDelivery(msg.title || 'Nova entrega pronta', msg.hiveName || '');
+      }
       else if (msg.type === 'comm_burst' && colmeia && Array.isArray(msg.events)) {
         colmeia.disparaLoteComunicacao(msg.events);
         const first = msg.events[0];
@@ -1027,6 +1094,8 @@ function applySnapshot(snap) {
   }
 
   if (colmeia) {
+    colmeia.setAdaptiveFps?.(localStorage.getItem('colmeia_adaptive_fps') !== '0');
+    colmeia.setShowOrgLinks?.(localStorage.getItem('colmeia_show_org_links') !== '0');
     const decorated = applyRoomColorOverrides(activePool);
     const res = colmeia.sync(decorated, snap.org || null);
     state.renderedCount = res.rendered;
@@ -2650,11 +2719,12 @@ function renderFlowPanel({ forceScrollToLatest = false } = {}) {
     listEl.innerHTML = timeline
       .map((item) => {
         const imgs = (item.attachments || [])
-          .filter((att) => att.previewKind === 'image' && att.previewUrl)
-          .map(
-            (att) =>
-              `<img class="msg-img-preview" src="${esc(att.previewUrl)}" alt="${esc(att.name)}" data-full-caption="${esc(att.name)}">`
-          )
+          .filter((att) => att.previewKind === 'image' && (att.previewUrl || att.hasPreview))
+          .map((att) => {
+            const src = att.previewUrl || materialPreviewCache.get(att.id) || LAZY_IMG_PLACEHOLDER;
+            const lazyCls = !att.previewUrl && !materialPreviewCache.has(att.id) ? ' lazy-mat-img' : '';
+            return `<img class="msg-img-preview${lazyCls}" data-mat-id="${esc(att.id || '')}" src="${esc(src)}" alt="${esc(att.name)}" data-full-caption="${esc(att.name)}">`;
+          })
           .join('');
         const focused = targetRespId && item.id === targetRespId ? ' focused-resp' : '';
         const commAttrs = item.commPair
@@ -2685,6 +2755,7 @@ function renderFlowPanel({ forceScrollToLatest = false } = {}) {
   }
 
   bindCopyAndImageEvents(listEl);
+  hydrateLazyMaterialPreviews(listEl);
 
   // Atualiza subseções auxiliares (Fila nativa, Materiais e Missões)
   $('flow-extra-counts').textContent = `${qItems.length} fila · ${mats.length} arq`;
@@ -2702,16 +2773,20 @@ function renderFlowPanel({ forceScrollToLatest = false } = {}) {
 
   $('materials-list').innerHTML = mats.length
     ? mats
-        .map(
-          (m) => `
+        .map((m) => {
+          const hasImg = m.previewKind === 'image' && (m.previewUrl || m.hasPreview);
+          const src = m.previewUrl || materialPreviewCache.get(m.id) || LAZY_IMG_PLACEHOLDER;
+          const lazyCls = !m.previewUrl && !materialPreviewCache.has(m.id) ? ' lazy-mat-img' : '';
+          return `
           <div class="msg-item">
             <div class="msg-head"><strong>${esc(m.name)}</strong><span class="badge ok">${esc(m.previewKind)}</span></div>
-            ${m.previewKind === 'image' && m.previewUrl ? `<img class="msg-img-preview" src="${esc(m.previewUrl)}" alt="${esc(m.name)}" data-full-caption="${esc(m.name)}">` : ''}
-          </div>`
-        )
+            ${hasImg ? `<img class="msg-img-preview${lazyCls}" data-mat-id="${esc(m.id || '')}" src="${esc(src)}" alt="${esc(m.name)}" data-full-caption="${esc(m.name)}">` : ''}
+          </div>`;
+        })
         .join('')
     : `<div style="font-size:11px; color:var(--muted);">Nenhum arquivo anexado registrado pelo OpenBot.</div>`;
   bindCopyAndImageEvents($('materials-list'));
+  hydrateLazyMaterialPreviews($('materials-list'));
 
   const tasks = (s.tasks || []).filter((t) => (state.showDemoCatalog ? t.originKind === 'demo' : t.originKind === 'real')).slice(0, 8);
   $('tasks-list').innerHTML = tasks.length
@@ -3776,7 +3851,49 @@ document.addEventListener('keydown', (e) => {
       colmeia?.resetCamera({ immediate: true });
     });
   }
+  if (/^[1-9]$/.test(e.key) && !editable && !e.defaultPrevented && !e.isComposing &&
+      !e.altKey && !e.ctrlKey && !e.metaKey && state.snapshot && typeof orgCtrl !== 'undefined' && orgCtrl?.selectHiveByShortcutIndex) {
+    runKeyboardInstant(() => {
+      closePopover();
+      orgCtrl.selectHiveByShortcutIndex(Number(e.key));
+    });
+  }
 });
+
+// Preferências extras persistentes (Adaptive FPS, fios 3D de handoff e som/notificação de Entregas Finais)
+(function initStudioPowerPrefs() {
+  const chkAdaptive = $('chk-adaptive-fps');
+  const chkOrgLinks = $('chk-show-org-links');
+  const chkNotify = $('chk-notify-deliveries');
+  if (chkAdaptive) {
+    const saved = localStorage.getItem('colmeia_adaptive_fps');
+    chkAdaptive.checked = saved !== '0';
+    chkAdaptive.addEventListener('change', () => {
+      localStorage.setItem('colmeia_adaptive_fps', chkAdaptive.checked ? '1' : '0');
+      colmeia?.setAdaptiveFps?.(chkAdaptive.checked);
+      showToast(chkAdaptive.checked ? 'Adaptive FPS ativado (economia de GPU/bateria em repouso).' : 'FPS constante mantido em repouso.');
+    });
+  }
+  if (chkOrgLinks) {
+    const saved = localStorage.getItem('colmeia_show_org_links');
+    chkOrgLinks.checked = saved !== '0';
+    chkOrgLinks.addEventListener('change', () => {
+      localStorage.setItem('colmeia_show_org_links', chkOrgLinks.checked ? '1' : '0');
+      colmeia?.setShowOrgLinks?.(chkOrgLinks.checked);
+    });
+  }
+  if (chkNotify) {
+    const saved = localStorage.getItem('colmeia_notify_deliveries');
+    chkNotify.checked = saved !== '0';
+    chkNotify.addEventListener('change', () => {
+      localStorage.setItem('colmeia_notify_deliveries', chkNotify.checked ? '1' : '0');
+      if (chkNotify.checked && 'Notification' in window && Notification.permission === 'default') {
+        Notification.requestPermission().catch(() => {});
+      }
+      if (chkNotify.checked) playDeliveryChime();
+    });
+  }
+})();
 
 // Swipe-to-dismiss no drawer no celular em pé (velocidade > 0.11, damping no topo, setPointerCapture e proteção multi-touch)
 (function initDrawerSwipeDismiss() {

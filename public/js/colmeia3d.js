@@ -263,6 +263,10 @@ export class Colmeia3D {
     this.labelScale = 1.0;
     this.showZz = true;
     this.showStatusBubbles = true;
+    this.adaptiveFpsEnabled = true;
+    this.showOrgLinks = true;
+    this._lastInteractionAt = performance.now();
+    this._idleAccum = 0;
     this.fps = 60;
     this._fpsFrames = 0;
     this._fpsAccum = 0;
@@ -1273,6 +1277,7 @@ export class Colmeia3D {
     let downInfo = null;
 
     this.canvas.addEventListener('pointerdown', (e) => {
+      this.markActive();
       if (e.button !== 0) return;
       downInfo = { x: e.clientX, y: e.clientY, t: performance.now(), moved: false };
       const salaHit = this._encontrarSalaNoPonto(e.clientX, e.clientY);
@@ -1699,14 +1704,43 @@ export class Colmeia3D {
     }
   }
 
+  markActive() {
+    this._lastInteractionAt = performance.now();
+    this._idleAccum = 0;
+  }
+
+  setAdaptiveFps(enabled) {
+    this.adaptiveFpsEnabled = Boolean(enabled);
+    this.markActive();
+  }
+
+  setShowOrgLinks(visible) {
+    this.showOrgLinks = Boolean(visible);
+    if (this.grupoFiosOrg) this.grupoFiosOrg.visible = this.showOrgLinks;
+    this.markActive();
+  }
+
+  _hasActiveAgentsOrFx() {
+    if (this.feixes.length > 0 || this.fogos.length > 0 || this.dragState) return true;
+    if (Math.abs(this.alvoZoom - this.zoom) > 0.002 || this.alvoCentro.distanceToSquared(this.centro) > 0.001) return true;
+    for (const ag of this.agentes.values()) {
+      if (ag.data && ['trabalhando', 'em_andamento', 'pensando', 'preparando_resposta', 'corrigindo'].includes(ag.data.status)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   _loop() {
     if (this.parado) return;
     this._pedido = requestAnimationFrame(() => this._loop());
     if (document.hidden) return;
     let bruto = this.relogio.getDelta();
-    if (this.perfProfile === 'eco') {
+    const isIdle = this.adaptiveFpsEnabled && (performance.now() - this._lastInteractionAt > 3000) && !this._hasActiveAgentsOrFx();
+    if (this.perfProfile === 'eco' || isIdle) {
+      const targetStep = this.perfProfile === 'eco' ? 1 / 24 : 1 / 18;
       this._acum += bruto;
-      if (this._acum < 1 / 30) return;
+      if (this._acum < targetStep) return;
       bruto = this._acum;
       this._acum = 0;
     }

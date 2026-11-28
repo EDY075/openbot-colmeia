@@ -604,6 +604,31 @@ export default {
           return jsonResponse(await hub.updateFinOpsPolicy(body));
         }
 
+        if (pathname === '/api/org/playbooks' && request.method === 'POST') {
+          const body = await readJsonBody<Parameters<HiveHub['addOrgPlaybook']>[0]>(request);
+          return jsonResponse(await hub.addOrgPlaybook(body), 201);
+        }
+
+        const orgPlaybookDelMatch = pathname.match(/^\/api\/org\/playbooks\/([^/]+)$/);
+        if (orgPlaybookDelMatch && request.method === 'DELETE') {
+          return jsonResponse(await hub.deleteOrgPlaybook(decodeURIComponent(orgPlaybookDelMatch[1])));
+        }
+
+        if (pathname === '/api/org/prompt/compact' && request.method === 'POST') {
+          const body = await readJsonBody<{ prompt?: string }>(request);
+          return jsonResponse(await hub.compactAndMatchPrompt(body.prompt || ''));
+        }
+
+        const matPreviewMatch = pathname.match(/^\/api\/materials\/([^/]+)\/preview$/);
+        if (matPreviewMatch && request.method === 'GET') {
+          return jsonResponse(await hub.getMaterialPreview(decodeURIComponent(matPreviewMatch[1])));
+        }
+
+        const agConvMatch = pathname.match(/^\/api\/agents\/([^/]+)\/conversations$/);
+        if (agConvMatch && request.method === 'GET') {
+          return jsonResponse(await hub.getAgentConversationsFull(decodeURIComponent(agConvMatch[1])));
+        }
+
         if (pathname === '/api/org/chains' && request.method === 'POST') {
           const body = await readJsonBody<Parameters<HiveHub['createApprovalChain']>[0]>(request);
           return jsonResponse(await hub.createApprovalChain(body), 201);

@@ -443,11 +443,29 @@ export function createOrgController(ctx) {
       if ($('finops-auto-escalate')) $('finops-auto-escalate').checked = fin.autoEscalateOnReject !== false;
       if ($('finops-eco-simple')) $('finops-eco-simple').checked = fin.preferEconomyForSimple !== false;
       if ($('finops-sec-high')) $('finops-sec-high').checked = fin.maxEffortForSecurityAndPR !== false;
+      if ($('finops-daily-budget')) $('finops-daily-budget').value = String(fin.dailyBudgetUsd ?? 25);
+      if ($('finops-auto-budget')) $('finops-auto-budget').checked = fin.autoEconomyOnBudget !== false;
       const selDir = $('finops-director');
       if (selDir) {
         selDir.innerHTML = getActiveAgents()
           .map((a) => `<option value="${esc(a.id)}" ${a.id === fin.directorAgentId ? 'selected' : ''}>${esc(nomeCurtoMapa(a.name))} · ${esc(a.role.slice(0, 32))}</option>`)
           .join('');
+      }
+      const bBox = $('finops-budget-box');
+      if (bBox) {
+        const bs = org.budgetStatus || { spentUsd24h: 0, dailyBudgetUsd: fin.dailyBudgetUsd ?? 25, pctUsed: 0, alertLevel: 'ok' };
+        const pct = Math.min(100, Math.max(0, Number(bs.pctUsed || 0)));
+        const color = bs.alertLevel === 'limite' ? '#fb7185' : bs.alertLevel === 'alerta' ? '#fbbf24' : '#34d399';
+        const lbl = bs.dailyBudgetUsd > 0
+          ? `US$${Number(bs.spentUsd24h || 0).toFixed(2)} / US$${Number(bs.dailyBudgetUsd).toFixed(2)} (${bs.pctUsed}%)`
+          : `US$${Number(bs.spentUsd24h || 0).toFixed(2)} (sem teto definido)`;
+        bBox.innerHTML = `
+          <div style="font-size:11px; display:flex; justify-content:space-between; margin-bottom:4px;">
+            <span style="color:var(--muted);">Consumo 24h vs Teto</span>
+            <strong style="color:${color};">${esc(lbl)}</strong>
+          </div>
+          ${bs.dailyBudgetUsd > 0 ? `<div style="height:6px; border-radius:999px; background:rgba(255,255,255,.08); overflow:hidden;"><div style="width:${pct}%; height:100%; background:${color};"></div></div>` : ''}
+        `;
       }
     }
 
@@ -520,7 +538,50 @@ export function createOrgController(ctx) {
     $('council-modal')?.classList.add('hidden');
   }
 
-  // ---------- Modal: Nova Demanda na Cadeia de Aprovação ----------
+  // ---------- Modal: Nova Demanda na Cadeia de Aprovação (+ Playbooks & Compactador) ----------
+  function renderChainPlaybooksBar() {
+    const bar = $('chain-playbooks-bar');
+    const org = getOrg();
+    if (!bar || !org) return;
+    const pbs = org.playbooks || [];
+    bar.innerHTML = pbs
+      .map(
+        (pb) => `
+        <span style="display:inline-flex; align-items:center; gap:2px;">
+          <button type="button" class="btn sm" data-apply-playbook="${esc(pb.id)}" title="${esc(pb.promptTemplate)}">${esc(pb.name)}</button>
+          ${!pb.builtIn ? `<button type="button" class="btn sm danger" data-del-playbook="${esc(pb.id)}" title="Remover playbook" style="padding:2px 6px;">×</button>` : ''}
+        </span>`
+      )
+      .join('');
+    bar.querySelectorAll('[data-apply-playbook]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const pb = pbs.find((x) => x.id === btn.dataset.applyPlaybook);
+        if (!pb) return;
+        const sel = $('chain-hive-select');
+        if (sel) {
+          const opt = [...sel.options].find((o) => o.value === pb.hiveId || o.value.includes(pb.hiveId));
+          if (opt) sel.value = opt.value;
+        }
+        if ($('chain-title-input')) $('chain-title-input').value = pb.titleTemplate || pb.name;
+        if ($('chain-prompt-input')) $('chain-prompt-input').value = pb.promptTemplate || '';
+        if ($('chain-autonomous-mode') && typeof pb.autonomous === 'boolean') $('chain-autonomous-mode').checked = pb.autonomous;
+        showToast(`Playbook "${pb.name}" aplicado!`);
+      });
+    });
+    bar.querySelectorAll('[data-del-playbook]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          const res = await api(`/api/org/playbooks/${encodeURIComponent(btn.dataset.delPlaybook)}`, { method: 'DELETE' });
+          if (res.snapshot) applySnapshot(res.snapshot);
+          renderChainPlaybooksBar();
+          showToast('Playbook removido.');
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
+  }
+
   function openNewChainModal() {
     const org = getOrg();
     if (!org) return;
@@ -534,6 +595,8 @@ export function createOrgController(ctx) {
     }
     $('chain-title-input').value = '';
     $('chain-prompt-input').value = '';
+    if ($('chain-related-deliverables')) $('chain-related-deliverables').innerHTML = '';
+    renderChainPlaybooksBar();
     $('new-chain-modal')?.classList.remove('hidden');
     setTimeout(() => $('chain-prompt-input')?.focus(), 40);
   }
@@ -695,6 +758,8 @@ export function createOrgController(ctx) {
             preferEconomyForSimple: $('finops-eco-simple').checked,
             maxEffortForSecurityAndPR: $('finops-sec-high').checked,
             directorAgentId: $('finops-director').value || null,
+            dailyBudgetUsd: Number($('finops-daily-budget')?.value || 0),
+            autoEconomyOnBudget: $('finops-auto-budget') ? $('finops-auto-budget').checked : true,
           }),
         });
         if (res.snapshot) applySnapshot(res.snapshot);
@@ -728,6 +793,76 @@ export function createOrgController(ctx) {
         showToast(err.message);
       } finally {
         btn.disabled = false;
+      }
+    });
+
+    $('btn-compact-chain-prompt')?.addEventListener('click', async () => {
+      const inp = $('chain-prompt-input');
+      const raw = inp?.value.trim() || '';
+      if (!raw) return showToast('Digite o pedido antes de compactar.');
+      try {
+        const res = await api('/api/org/prompt/compact', { method: 'POST', body: JSON.stringify({ prompt: raw }) });
+        if (res.compacted) inp.value = res.compacted;
+        showToast(
+          res.savedCharsPct > 0
+            ? `Prompt compactado! Economia de ${res.savedCharsPct}% (${res.originalChars} → ${res.compactedChars} chars).`
+            : 'Prompt já está enxuto e bem estruturado.'
+        );
+        const relBox = $('chain-related-deliverables');
+        if (relBox) {
+          const rels = res.relatedDeliverables || [];
+          if (!rels.length) {
+            relBox.innerHTML = '';
+          } else {
+            relBox.innerHTML = `
+              <div style="font-size:10.5px; color:var(--ok); margin-bottom:4px;">Entregas aprovadas relacionadas (clique para reaproveitar como base):</div>
+              ${rels
+                .map(
+                  (r, i) => `
+                  <div class="org-link-row" style="padding:6px 8px; margin-bottom:4px;">
+                    <span style="font-size:11px;"><strong>${esc(r.title)}</strong> <small style="color:var(--muted);">(${esc(r.hiveName)})</small></span>
+                    <button type="button" class="btn sm cyan" data-reuse-deliv="${i}">Anexar base</button>
+                  </div>`
+                )
+                .join('')}
+            `;
+            relBox.querySelectorAll('[data-reuse-deliv]').forEach((b) => {
+              b.addEventListener('click', () => {
+                const item = rels[Number(b.dataset.reuseDeliv)];
+                if (!item || !inp) return;
+                inp.value = `${inp.value.trim()}\n\nBase já aprovada (${item.title}):\n${item.excerpt}`;
+                showToast(`Contexto de "${item.title}" anexado!`);
+              });
+            });
+          }
+        }
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    $('btn-save-playbook')?.addEventListener('click', async () => {
+      const promptTemplate = $('chain-prompt-input')?.value.trim() || '';
+      if (!promptTemplate) return showToast('Escreva o pedido antes de salvar como playbook.');
+      const defaultName = $('chain-title-input')?.value.trim() || 'Meu Playbook';
+      const name = window.prompt('Nome curto do playbook reutilizável:', defaultName);
+      if (!name?.trim()) return;
+      try {
+        const res = await api('/api/org/playbooks', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: name.trim(),
+            hiveId: $('chain-hive-select')?.value || 'dev',
+            titleTemplate: $('chain-title-input')?.value.trim() || name.trim(),
+            promptTemplate,
+            autonomous: $('chain-autonomous-mode') ? $('chain-autonomous-mode').checked : true,
+          }),
+        });
+        if (res.snapshot) applySnapshot(res.snapshot);
+        renderChainPlaybooksBar();
+        showToast(`Playbook "${name.trim()}" salvo para uso em 1 clique!`);
+      } catch (err) {
+        showToast(err.message);
       }
     });
 
@@ -812,8 +947,24 @@ export function createOrgController(ctx) {
     renderAgentOrgEditCard,
     renderPopoverOrgExtras,
     selectHiveFocus,
+    selectHiveByShortcutIndex(num1to9) {
+      const org = getOrg();
+      if (!org) return false;
+      if (num1to9 === 1) {
+        selectHiveFocus('all');
+        showToast('Constelação completa (atalho 1)');
+        return true;
+      }
+      const list = org.hives || [];
+      const target = list[num1to9 - 2];
+      if (!target) return false;
+      selectHiveFocus(target.id);
+      showToast(`Foco: ${target.name} (atalho ${num1to9})`);
+      return true;
+    },
     openOrgStudioModal,
     openCouncilModal,
     openDeliveriesModal,
+    openNewChainModal,
   };
 }

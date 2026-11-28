@@ -63,6 +63,25 @@ export interface FinOpsPolicy {
   preferEconomyForSimple: boolean;
   maxEffortForSecurityAndPR: boolean;
   directorAgentId: string | null;
+  dailyBudgetUsd?: number;
+  autoEconomyOnBudget?: boolean;
+}
+
+export interface FinOpsBudgetStatus {
+  spentUsd24h: number;
+  dailyBudgetUsd: number;
+  pctUsed: number;
+  alertLevel: 'ok' | 'alerta' | 'limite';
+}
+
+export interface OrgPlaybook {
+  id: string;
+  name: string;
+  hiveId: string;
+  titleTemplate: string;
+  promptTemplate: string;
+  autonomous?: boolean;
+  builtIn?: boolean;
 }
 
 export interface ProviderQuotaTelemetry {
@@ -90,6 +109,7 @@ export interface FinOpsRecommendation {
   provider: ProviderKind;
   originalProvider?: ProviderKind;
   failoverApplied?: boolean;
+  budgetGuarded?: boolean;
   model: string;
   effort: EffortLevel;
   effortLabelPt: 'Baixo' | 'Médio' | 'Alto' | 'Max';
@@ -146,8 +166,57 @@ export interface OrgState {
   finops: FinOpsPolicy;
   finopsTelemetry?: Partial<Record<ProviderKind, ProviderQuotaTelemetry>>;
   lastFailover?: FinOpsFailoverEvent | null;
+  playbooks?: OrgPlaybook[];
   chains: ApprovalChainItem[];
 }
+
+export const DEFAULT_PLAYBOOKS: OrgPlaybook[] = [
+  {
+    id: 'pb-dev-pr',
+    name: 'Review de PR & Testes',
+    hiveId: 'dev',
+    titleTemplate: 'Revisar PR e validar testes',
+    promptTemplate: 'Objetivo: revisar diff/PR, checar regressões, rodar testes e listar correções objetivas antes do merge.\nEscopo: [informe módulo/arquivo]',
+    autonomous: true,
+    builtIn: true,
+  },
+  {
+    id: 'pb-sec-owasp',
+    name: 'Auditoria OWASP (Red → Blue)',
+    hiveId: 'blue-team',
+    titleTemplate: 'Auditoria OWASP e hardening',
+    promptTemplate: 'Objetivo: auditar autenticação, controle de acesso, segredos e headers de segurança (OWASP Top 10).\nAlvo autorizado: [informe rota/serviço]',
+    autonomous: true,
+    builtIn: true,
+  },
+  {
+    id: 'pb-video-edit',
+    name: 'Roteiro & Edição de Vídeo',
+    hiveId: 'edicao',
+    titleTemplate: 'Roteiro + corte + áudio para vídeo',
+    promptTemplate: 'Objetivo: montar roteiro objetivo (30-45s), cues de motion limpo, narração natural e checklist de áudio (-14 LUFS).\nTema: [informe projeto/novidade]',
+    autonomous: true,
+    builtIn: true,
+  },
+  {
+    id: 'pb-social-post',
+    name: 'Post Editorial LinkedIn',
+    hiveId: 'social',
+    titleTemplate: 'Post técnico para LinkedIn',
+    promptTemplate: 'Objetivo: redigir post direto em PT-BR (sem emojis), com problema real, prova técnica verificada e convite claro.\nAssunto: [informe entrega]',
+    autonomous: true,
+    builtIn: true,
+  },
+  {
+    id: 'pb-aula-prof',
+    name: 'Plano de Aula 50 min + Gabarito',
+    hiveId: 'professora',
+    titleTemplate: 'Plano de aula + exercícios revisados',
+    promptTemplate: 'Objetivo: criar plano de aula de 50 min (abertura, desenvolvimento, atividade prática) + 6 questões progressivas com gabarito conferido.\nTema/Turma: [informe matéria e série]',
+    autonomous: true,
+    builtIn: true,
+  },
+];
 
 export interface AgentLite {
   id: string;
@@ -813,7 +882,97 @@ export function reconcileOrgWithAgents(org: OrgState, agents: AgentLite[]): OrgS
   return org;
 }
 
-// Motor do Diretor de Modelos & FinOps: escolhe modelo + esforço ideal considerando área, política, retrabalho e telemetria real de cotas!
+export function computeFinOpsBudgetStatus(
+  policy: FinOpsPolicy,
+  telemetry?: Partial<Record<ProviderKind, ProviderQuotaTelemetry>>
+): FinOpsBudgetStatus {
+  const dailyBudgetUsd = Math.max(0, Number(policy.dailyBudgetUsd ?? 25));
+  const spentUsd24h = Number(
+    Object.values(telemetry || {})
+      .reduce((acc, t) => acc + Number(t?.measuredCostUsd24h || 0), 0)
+      .toFixed(4)
+  );
+  if (dailyBudgetUsd <= 0) {
+    return { spentUsd24h, dailyBudgetUsd: 0, pctUsed: 0, alertLevel: 'ok' };
+  }
+  const pctUsed = Math.round((spentUsd24h / dailyBudgetUsd) * 100);
+  const alertLevel: FinOpsBudgetStatus['alertLevel'] =
+    pctUsed >= 100 ? 'limite' : pctUsed >= 80 ? 'alerta' : 'ok';
+  return { spentUsd24h, dailyBudgetUsd, pctUsed, alertLevel };
+}
+
+// Compactador real de briefing: reduz verbosidade preservando fatos, caminhos, URLs e código
+export function compactPromptForDispatch(prompt: string): {
+  compacted: string;
+  originalChars: number;
+  compactedChars: number;
+  savedCharsPct: number;
+} {
+  const original = String(prompt || '').trim();
+  if (!original) return { compacted: '', originalChars: 0, compactedChars: 0, savedCharsPct: 0 };
+
+  const fillerRegex =
+    /\b(?:por\s+favor|por\s+gentileza|se\s+puder|se\s+poss[íi]vel|gostaria\s+que\s+voc[êe]\s+(?:pudesse\s+)?|queria\s+que\s+voc[êe]\s+|eu\s+preciso\s+que\s+voc[êe]\s+|basicamente|entendeu\??|t[áa]\s+bom\??|beleza\??|por\s+acaso)\b[,\s]*/gi;
+
+  const lines = original
+    .split(/\r?\n/)
+    .map((line) => {
+      // Preserva linhas de código ou caminhos literais sem mexer
+      if (/^\s*(?:```|import |const |let |var |function |class |def |https?:\/\/|[A-Za-z]:\\)/.test(line)) {
+        return line.trimEnd();
+      }
+      return line.replace(fillerRegex, '').replace(/[ \t]{2,}/g, ' ').trim();
+    })
+    .filter((l, idx, arr) => l.length > 0 && (idx === 0 || l.toLowerCase() !== arr[idx - 1].toLowerCase()));
+
+  const compacted = lines.join('\n').replace(/\n{3,}/g, '\n\n').trim() || original;
+  const savedCharsPct = original.length > 0 ? Math.max(0, Math.round(((original.length - compacted.length) / original.length) * 100)) : 0;
+  return {
+    compacted,
+    originalChars: original.length,
+    compactedChars: compacted.length,
+    savedCharsPct,
+  };
+}
+
+// Busca entregas finais já aprovadas similares para reaproveitar conhecimento sem gastar tokens refazendo do zero
+export function findRelatedApprovedDeliverables(
+  prompt: string,
+  chains: ApprovalChainItem[],
+  limit = 3
+): Array<{ chainId: string; title: string; hiveName: string; excerpt: string; score: number }> {
+  const stop = new Set(['para', 'com', 'sem', 'como', 'mais', 'isso', 'essa', 'esse', 'aqui', 'fazer', 'criar', 'sobre', 'pelo', 'pela', 'uma', 'uns', 'das', 'dos', 'que', 'nao', 'por']);
+  const tokenize = (s: string) =>
+    String(s || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((w) => w.length >= 4 && !stop.has(w));
+
+  const queryTokens = new Set(tokenize(prompt));
+  if (!queryTokens.size) return [];
+
+  return (chains || [])
+    .filter((c) => c.stage === 'aprovado_final' && (c.deliverableText || c.prompt))
+    .map((c) => {
+      const targetTokens = new Set(tokenize(`${c.title} ${c.hiveName} ${c.deliverableText || c.prompt}`));
+      let overlap = 0;
+      for (const tok of queryTokens) if (targetTokens.has(tok)) overlap++;
+      return {
+        chainId: c.id,
+        title: c.title,
+        hiveName: c.hiveName,
+        excerpt: String(c.deliverableText || c.prompt).slice(0, 260),
+        score: overlap,
+      };
+    })
+    .filter((x) => x.score >= 1)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit);
+}
+
+// Motor do Diretor de Modelos & FinOps: escolhe modelo + esforço ideal considerando área, política, retrabalho, orçamento e telemetria real de cotas!
 export function recommendModelForChain(input: {
   prompt: string;
   hiveKind: MiniHiveKind;
@@ -827,6 +986,15 @@ export function recommendModelForChain(input: {
   const isSecurity = input.hiveKind === 'blue' || input.hiveKind === 'red' || /seguran|pentest|owasp|lgpd|auth|vulnerab/i.test(text);
   const isComplex = text.length > 180 || /arquitet|migra|refator|integra|pr\b|produ[çc][aã]o|cr[ií]tic/i.test(text);
   const isSimple = text.length < 95 && !isSecurity && !isComplex;
+
+  const budget = computeFinOpsBudgetStatus(input.policy, input.telemetry);
+  const budgetGuarded = Boolean(
+    input.policy.autoEconomyOnBudget !== false &&
+    budget.dailyBudgetUsd > 0 &&
+    budget.alertLevel === 'limite' &&
+    rework === 0
+  );
+  const effectiveMode: FinOpsMode = budgetGuarded ? 'economia' : input.policy.mode;
 
   let provider: ProviderKind = 'codex';
   if (isSecurity) provider = 'claude';
@@ -862,11 +1030,11 @@ export function recommendModelForChain(input: {
   }
 
   let effort: EffortLevel = 'medium';
-  if (input.policy.mode === 'max_qualidade') {
+  if (effectiveMode === 'max_qualidade') {
     effort = isSecurity || isComplex ? 'max' : 'high';
-  } else if (input.policy.mode === 'economia') {
+  } else if (effectiveMode === 'economia') {
     effort = isSecurity && input.policy.maxEffortForSecurityAndPR ? 'high' : isComplex ? 'medium' : 'low';
-  } else if (input.policy.mode === 'velocidade') {
+  } else if (effectiveMode === 'velocidade') {
     effort = isSecurity ? 'medium' : 'low';
   } else {
     // equilibrado
@@ -900,9 +1068,10 @@ export function recommendModelForChain(input: {
   const model = MODELS[provider][effort];
 
   const reasons = [
-    `Política ${input.policy.mode}: ${model} (esforço ${LABELS[effort]}).`,
+    `Política ${effectiveMode}: ${model} (esforço ${LABELS[effort]}).`,
     isSecurity ? 'Área de segurança prioriza precisão e revisão rigorosa.' : isSimple ? 'Tarefa enxuta prioriza velocidade e economia.' : 'Equilíbrio entre velocidade e qualidade.',
   ];
+  if (budgetGuarded) reasons.push(`Auto-economia ativada: teto diário de US$${budget.dailyBudgetUsd} atingido (${budget.pctUsed}%).`);
   if (escalated) reasons.push(`Escalonado automaticamente após ${rework} reprovação(ões) na revisão.`);
   if (failoverApplied && failoverReason) reasons.push(failoverReason);
 
@@ -910,10 +1079,11 @@ export function recommendModelForChain(input: {
     provider,
     originalProvider,
     failoverApplied,
+    budgetGuarded,
     model,
     effort,
     effortLabelPt: LABELS[effort],
-    mode: input.policy.mode,
+    mode: effectiveMode,
     estimatedSavingsPct: savingsMap[effort],
     rationale: reasons.join(' '),
   };
@@ -984,8 +1154,8 @@ Título: ${chain.title}${rulesBlock}${gateBlock}
 Pedido original:
 ${chain.prompt}
 
-Entrega produzida até agora:
-${chain.deliverableText || '(Sem texto prévio — revise o histórico da demanda)'}
+Entrega produzida até agora (resumo compacto para economia de tokens):
+${compactPromptForDispatch(chain.deliverableText || '').compacted.slice(0, 900) || '(Sem texto prévio — revise o histórico da demanda)'}
 
 Avalie com rigor e encerre obrigatoriamente sua resposta com uma das linhas exatas:
 VEREDITO: APROVADO
