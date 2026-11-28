@@ -3799,7 +3799,7 @@ export class HiveHub extends DurableObject<Env> {
     const hive = org.hives.find((h) => h.id === chain.hiveId);
     const now = Date.now();
     chain.stage = 'execucao';
-    chain.status = 'em_correcao';
+    chain.status = 'retrabalho';
     chain.ownerConfirmed = false;
     chain.publishStatus = 'nao_publicado';
     chain.reworkCount = (chain.reworkCount || 0) + 1;
