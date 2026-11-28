@@ -2,11 +2,11 @@
 // Mapa 3D horizontal com robôs interativos, coroa transferível, estados reais,
 // Arquivados/Função mista, Recompensas + Upgrades 3D, Aprendizado separado, Fluxo ao vivo e Chat real.
 
-import { Colmeia3D, PALETA, nomeCurtoMapa } from './colmeia3d.js?v=20261128c';
+import { Colmeia3D, PALETA, nomeCurtoMapa } from './colmeia3d.js?v=20261128d';
 import { RobotPreview3D } from './robot-preview.js';
 import { BackgroundEngine, BG_THEMES } from './bg-engine.js';
-import { createOrgController } from './org-ui.js?v=20261128c';
-import { createDemoSandboxSnapshot } from './demo-sandbox.js?v=20261128c';
+import { createOrgController } from './org-ui.js?v=20261128d';
+import { createDemoSandboxSnapshot } from './demo-sandbox.js?v=20261128d';
 
 const $ = (id) => document.getElementById(id);
 const PREFS_KEY = 'colmeia_office_visual_prefs_v2';
@@ -1095,6 +1095,7 @@ function applySnapshot(snap) {
 
   if (colmeia) {
     colmeia.setAdaptiveFps?.(localStorage.getItem('colmeia_adaptive_fps') !== '0');
+    colmeia.setAutoFpsGuard?.(localStorage.getItem('colmeia_auto_fps_guard') !== '0');
     colmeia.setShowOrgLinks?.(localStorage.getItem('colmeia_show_org_links') !== '0');
     const decorated = applyRoomColorOverrides(activePool);
     const res = colmeia.sync(decorated, snap.org || null);
@@ -3240,7 +3241,56 @@ $('btn-reset-dest-orch').addEventListener('click', () => {
   if (orch) setChatTarget(orch.id);
 });
 
+function renderChatQuickBar() {
+  const bar = $('chat-quick-bar');
+  const s = state.snapshot;
+  if (!bar || !s) return;
+  const active = getActiveAgentsPool();
+  const findByRx = (rx) => active.find((a) => rx.test(a.name));
+  const orch = getOrchestratorAgent();
+  const igDir = findByRx(/diretor instagram/i);
+  const igEdit = findByRx(/editor.*designer ig/i);
+  const igQa = findByRx(/revisor visual qa ig/i);
+
+  const items = [
+    orch ? { label: '@Júnior', agentId: orch.id, hiveId: 'conselho', accent: '#ffd166' } : null,
+    igDir ? { label: '@Instagram', agentId: igDir.id, hiveId: 'instagram', accent: '#e1306c' } : null,
+    igEdit ? { label: '@Editor IG', agentId: igEdit.id, hiveId: 'instagram', accent: '#f472b6' } : null,
+    igQa ? { label: '@QA Visual', agentId: igQa.id, hiveId: 'instagram', accent: '#38bdf8' } : null,
+  ].filter(Boolean);
+
+  bar.innerHTML =
+    items
+      .map(
+        (it) =>
+          `<button type="button" class="chat-quick-pill ${state.chatTargetId === it.agentId ? 'active' : ''}" data-quick-agent="${esc(it.agentId)}" data-quick-hive="${esc(it.hiveId)}" style="--pill-c:${esc(it.accent)}">${esc(it.label)}</button>`
+      )
+      .join('') +
+    `<button type="button" class="chat-quick-pill is-cta" id="btn-quick-ig-chain">+ Esteira Instagram (Feed/Stories/Reels)</button>`;
+
+  bar.querySelectorAll('[data-quick-agent]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      setChatTarget(btn.dataset.quickAgent);
+      if (btn.dataset.quickHive && colmeia) colmeia.focarMiniColmeia(btn.dataset.quickHive);
+      state.recentOpen = true;
+      $('btn-toggle-recent')?.setAttribute('aria-expanded', 'true');
+      renderRecentDrawer();
+      $('chat-input')?.focus();
+    });
+  });
+  $('btn-quick-ig-chain')?.addEventListener('click', () => {
+    orgUi?.openNewChainModal?.();
+    const sel = $('chain-hive-select');
+    if (sel) {
+      const opt = [...sel.options].find((o) => o.value === 'instagram');
+      if (opt) sel.value = 'instagram';
+    }
+    document.querySelector('[data-apply-playbook="pb-instagram-completo"]')?.click();
+  });
+}
+
 function renderRecentDrawer() {
+  renderChatQuickBar();
   const s = state.snapshot;
   const target = getAgentById(state.chatTargetId) || getOrchestratorAgent();
   const box = $('recent-drawer');
@@ -3254,6 +3304,7 @@ function renderRecentDrawer() {
       author: c.author === 'user' ? 'Você' : target.name,
       isUser: c.author === 'user',
       text: c.cleanText,
+      attachments: Array.isArray(c.attachments) ? c.attachments : [],
       deliveryState: null,
       deliveryDetail: '',
       ts: c.createdAt,
@@ -3264,28 +3315,62 @@ function renderRecentDrawer() {
       author: 'Você',
       isUser: true,
       text: m.cleanSummary || m.summary,
+      attachments: [],
       deliveryState: m.deliveryState || 'aceito_colmeia',
       deliveryDetail: m.deliveryDetail || '',
       ts: m.createdAt,
     }));
 
-  const merged = [...convs, ...directMsgs].sort((a, b) => a.ts - b.ts).slice(-12);
-  $('recent-count').textContent = String(merged.length);
+  const merged = [...convs, ...directMsgs].sort((a, b) => a.ts - b.ts).slice(-14);
+  const readyFinals = (s.org?.chains || []).filter((c) => c.stage === 'aprovado_final' && c.publishStatus !== 'publicado').slice(0, 2);
+  $('recent-count').textContent = String(merged.length + readyFinals.length);
 
   if (!state.recentOpen || state.composerMode !== 'chat') {
     box.classList.add('hidden');
     return;
   }
   box.classList.remove('hidden');
+
+  const readyCardsHtml = readyFinals
+    .map((c) => {
+      const thumb = c.mediaPreviews?.[0]?.dataUrl || '';
+      return `
+      <div class="chat-delivery-card">
+        ${thumb ? `<img class="chat-delivery-thumb" src="${esc(thumb)}" alt="${esc(c.title)}" data-open-lb-title="${esc(c.title)}">` : ''}
+        <div style="flex:1; min-width:0;">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+            <strong style="font-size:11.5px; color:var(--ok);">Prévia pronta: ${esc(c.title)}</strong>
+            <span class="badge ok">${esc(c.hiveName)}</span>
+          </div>
+          <div style="font-size:10.5px; color:var(--muted); margin-top:2px;">Aprovado no QA Visual · clique para revisar e publicar no Instagram</div>
+          <div style="display:flex; gap:5px; margin-top:6px; flex-wrap:wrap;">
+            <button type="button" class="btn primary sm" data-open-deliveries-inline>Ver Prévia &amp; Publicar</button>
+          </div>
+        </div>
+      </div>`;
+    })
+    .join('');
+
   box.innerHTML =
     `<div style="display:flex; justify-content:space-between; align-items:center; font-size:11.5px; color:var(--gold); font-weight:700;">
-       <span>Conversa recente com ${esc(target.name)}</span>
-       <button id="btn-close-recent" type="button" class="btn sm">Fechar</button>
+       <span>Chat ao vivo · ${esc(target.name)}</span>
+       <div style="display:flex; gap:5px;">
+         <button id="btn-focus-chat-agent" type="button" class="btn sm" title="Dar zoom neste agente no 3D">Zoom 3D</button>
+         <button id="btn-close-recent" type="button" class="btn sm">Fechar</button>
+       </div>
      </div>` +
+    readyCardsHtml +
     (merged.length
       ? merged
           .map((m) => {
             const dm = m.deliveryState ? DELIVERY_PT[m.deliveryState] || DELIVERY_PT.aceito_colmeia : null;
+            const attImgs = (m.attachments || [])
+              .filter((a) => a.previewUrl)
+              .map(
+                (a) =>
+                  `<img class="chat-inline-img" src="${esc(a.previewUrl)}" alt="${esc(a.name || 'Imagem')}" data-open-lb-title="${esc(a.name || 'Prévia')}">`
+              )
+              .join('');
             return `
             <div class="chat-bubble ${m.isUser ? 'user' : 'agent'}">
               <div class="cb-meta">
@@ -3293,16 +3378,28 @@ function renderRecentDrawer() {
                 <span>${dm ? `<span class="badge ${dm.cls}">${esc(dm.label)}</span>` : ''} ${esc(fmtClock(m.ts))}</span>
               </div>
               <div>${renderRichText(m.text)}</div>
+              ${attImgs ? `<div class="chat-inline-gallery">${attImgs}</div>` : ''}
               ${m.deliveryDetail && m.deliveryState === 'falha' ? `<div style="font-size:10.5px; color:#fca5a5; margin-top:4px;">${esc(m.deliveryDetail)}</div>` : ''}
             </div>`;
           })
           .join('')
-      : `<div style="font-size:11.5px; color:var(--muted);">Sem mensagens recentes registradas com ${esc(target.name)}.</div>`);
+      : `<div style="font-size:11.5px; color:var(--muted);">Sem mensagens recentes com ${esc(target.name)}. Dica: digite <strong>@instagram cria um carrossel sobre…</strong> para disparar a esteira autônoma direto daqui!</div>`);
 
+  $('btn-focus-chat-agent')?.addEventListener('click', () => {
+    colmeia?.focarAgente(target.id);
+  });
   $('btn-close-recent')?.addEventListener('click', () => {
     state.recentOpen = false;
     $('btn-toggle-recent').setAttribute('aria-expanded', 'false');
     renderRecentDrawer();
+  });
+  box.querySelectorAll('[data-open-deliveries-inline]').forEach((b) => {
+    b.addEventListener('click', () => orgUi?.openDeliveriesModal?.());
+  });
+  box.querySelectorAll('.chat-inline-img, .chat-delivery-thumb').forEach((img) => {
+    img.addEventListener('click', () => {
+      window.__openColmeiaLightbox?.(img.src, img.dataset.openLbTitle || 'Prévia');
+    });
   });
   bindCopyAndImageEvents(box);
   box.scrollTop = box.scrollHeight;
@@ -3427,8 +3524,70 @@ async function sendDirectChatMessage() {
   stopDictation();
   if (state.sendingChat) return;
   const raw = chatInput.value;
-  const text = raw.trim() || (state.chatAttachment ? `[Imagem anexada: ${state.chatAttachment.name}]` : '');
+  let text = raw.trim() || (state.chatAttachment ? `[Imagem anexada: ${state.chatAttachment.name}]` : '');
   if (!text) return;
+
+  // Atalho dinâmico por @menção no chat: "@instagram ..." dispara direto a esteira autônoma do Instagram Studio!
+  const igMention = text.match(/^@(?:instagram|ig)\b[\s,:;-]*(.*)$/i);
+  if (igMention && igMention[1].trim()) {
+    const igPrompt = igMention[1].trim();
+    state.sendingChat = true;
+    const sendBtn = $('btn-send-chat');
+    sendBtn.disabled = true;
+    morphButtonLabel(sendBtn, 'Iniciando…');
+    try {
+      const res = await api('/api/org/chains', {
+        method: 'POST',
+        body: JSON.stringify({
+          hiveId: 'instagram',
+          title: `Instagram: ${igPrompt.slice(0, 44)}`,
+          prompt: igPrompt,
+          dispatchToOpenBot: true,
+          autonomous: true,
+        }),
+      });
+      if (res.snapshot) applySnapshot(res.snapshot);
+      chatInput.value = '';
+      chatInput.style.height = '38px';
+      colmeia?.focarMiniColmeia('instagram');
+      state.recentOpen = true;
+      $('btn-toggle-recent')?.setAttribute('aria-expanded', 'true');
+      renderRecentDrawer();
+      showToast('Esteira autônoma do Instagram iniciada! A prévia aparecerá em Entregas e no Chat assim que o QA aprovar.', 4800);
+      morphButtonLabel(sendBtn, 'Iniciada');
+      setTimeout(() => morphButtonLabel(sendBtn, 'Enviar'), 1200);
+    } catch (err) {
+      showToast(`Erro ao iniciar esteira Instagram: ${err.message}`);
+      morphButtonLabel(sendBtn, 'Enviar');
+    } finally {
+      state.sendingChat = false;
+      sendBtn.disabled = false;
+    }
+    return;
+  }
+
+  // @menção a cargo/agente específico no chat (@editor, @qa, @diretor, @pesquisador, @publicador, @junior, @dev, @red, @blue)
+  const agentMention = text.match(/^@([a-zA-ZÀ-ÿ0-9_-]{2,20})\b[\s,:;-]*(.*)$/);
+  if (agentMention && agentMention[2].trim()) {
+    const tag = agentMention[1].toLowerCase();
+    const active = getActiveAgentsPool();
+    const matched = active.find((a) => {
+      const n = a.name.toLowerCase();
+      if (tag === 'editor') return /editor.*ig|editor/i.test(n);
+      if (tag === 'qa' || tag === 'revisor') return /revisor visual qa ig|qa/i.test(n);
+      if (tag === 'diretor') return /diretor instagram/i.test(n);
+      if (tag === 'pesquisador') return /pesquisador ig/i.test(n);
+      if (tag === 'publicador') return /publicador.*ig/i.test(n);
+      if (tag === 'junior' || tag === 'júnior') return /j[uú]nior/i.test(n);
+      if (tag === 'red') return /cto red/i.test(n);
+      if (tag === 'blue') return /davi|guardi/i.test(n);
+      return n.includes(tag);
+    });
+    if (matched) {
+      setChatTarget(matched.id);
+      text = agentMention[2].trim();
+    }
+  }
 
   const target = getAgentById(state.chatTargetId) || getOrchestratorAgent();
   if (!target) return;
@@ -3851,6 +4010,13 @@ document.addEventListener('keydown', (e) => {
       colmeia?.resetCamera({ immediate: true });
     });
   }
+  if ((e.key === 'c' || e.key === 'C') && !editable && !e.defaultPrevented && !e.isComposing &&
+      !e.altKey && !e.ctrlKey && !e.metaKey && state.snapshot) {
+    state.recentOpen = !state.recentOpen;
+    $('btn-toggle-recent')?.setAttribute('aria-expanded', String(state.recentOpen));
+    renderRecentDrawer();
+    return;
+  }
   if (/^[1-9]$/.test(e.key) && !editable && !e.defaultPrevented && !e.isComposing &&
       !e.altKey && !e.ctrlKey && !e.metaKey && state.snapshot && typeof orgCtrl !== 'undefined' && orgCtrl?.selectHiveByShortcutIndex) {
     runKeyboardInstant(() => {
@@ -3860,11 +4026,36 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-// Preferências extras persistentes (Adaptive FPS, fios 3D de handoff e som/notificação de Entregas Finais)
+// Lightbox global para ampliar qualquer prévia de imagem (Chat ou Caixa de Entregas)
+window.__openColmeiaLightbox = (src, title = 'Prévia') => {
+  const lb = $('media-lightbox');
+  const img = $('media-lightbox-img');
+  const ttl = $('media-lightbox-title');
+  if (!lb || !img || !src) return;
+  img.src = src;
+  if (ttl) ttl.textContent = title || 'Prévia';
+  lb.classList.remove('hidden');
+};
+$('btn-close-lightbox')?.addEventListener('click', () => $('media-lightbox')?.classList.add('hidden'));
+$('media-lightbox')?.addEventListener('click', (e) => {
+  if (e.target === $('media-lightbox')) $('media-lightbox')?.classList.add('hidden');
+});
+
+// Preferências extras persistentes (Adaptive FPS, Auto-Guard 60 FPS, fios 3D e som/notificação)
 (function initStudioPowerPrefs() {
   const chkAdaptive = $('chk-adaptive-fps');
+  const chkAutoGuard = $('chk-auto-fps-guard');
   const chkOrgLinks = $('chk-show-org-links');
   const chkNotify = $('chk-notify-deliveries');
+  if (chkAutoGuard) {
+    const saved = localStorage.getItem('colmeia_auto_fps_guard');
+    chkAutoGuard.checked = saved !== '0';
+    chkAutoGuard.addEventListener('change', () => {
+      localStorage.setItem('colmeia_auto_fps_guard', chkAutoGuard.checked ? '1' : '0');
+      colmeia?.setAutoFpsGuard?.(chkAutoGuard.checked);
+      showToast(chkAutoGuard.checked ? 'Auto-proteção 60 FPS ativada para PCs simples e celulares.' : 'Auto-proteção 60 FPS desativada.');
+    });
+  }
   if (chkAdaptive) {
     const saved = localStorage.getItem('colmeia_adaptive_fps');
     chkAdaptive.checked = saved !== '0';

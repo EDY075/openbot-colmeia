@@ -265,6 +265,10 @@ export class Colmeia3D {
     this.showZz = true;
     this.showStatusBubbles = true;
     this.adaptiveFpsEnabled = true;
+    this.autoFpsGuard = true;
+    this._lowFpsStrikes = 0;
+    this._autoBoosted = false;
+    this._targetZoom = null;
     this.showOrgLinks = true;
     this._lastInteractionAt = performance.now();
     this._idleAccum = 0;
@@ -303,7 +307,8 @@ export class Colmeia3D {
     this.lotesDinamicos = new Lotes(this.cena, MAX * 4);
 
     const pm = new THREE.PMREMGenerator(this.renderer);
-    this.cena.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
+    this._envTex = pm.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.cena.environment = this._envTex;
     this.cena.environmentIntensity = 0.34;
     this.hemi = new THREE.HemisphereLight(0xd8d0ff, 0x453161, 0.98);
     this.cena.add(this.hemi);
@@ -380,14 +385,19 @@ export class Colmeia3D {
   setStudioConfig(cfg = {}) {
     if (cfg.perfProfile && ['ultra', 'balanceado', 'max_fps', 'eco'].includes(cfg.perfProfile)) {
       this.perfProfile = cfg.perfProfile;
+      this._autoBoosted = false;
+      this._lowFpsStrikes = 0;
       const dprCap = dprCapParaPerfil(cfg.perfProfile);
       this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, dprCap));
       this.renderer.setSize(innerWidth, innerHeight, false);
+      // Em Máx FPS ou Eco, remove RoomEnvironment pesado para dobrar FPS em celulares e PCs simples
+      const useEnv = cfg.perfProfile === 'ultra' || cfg.perfProfile === 'balanceado';
+      this.cena.environment = useEnv ? this._envTex : null;
     }
     if (typeof cfg.shadowsEnabled === 'boolean') {
       this.shadowsEnabled = cfg.shadowsEnabled;
     }
-    const wantShadows = this.shadowsEnabled && this.perfProfile !== 'max_fps';
+    const wantShadows = this.shadowsEnabled && this.perfProfile !== 'max_fps' && this.perfProfile !== 'eco' && !this._autoBoosted;
     if (this.renderer.shadowMap.enabled !== wantShadows) {
       this.renderer.shadowMap.enabled = wantShadows;
       this.sol.castShadow = wantShadows;
@@ -421,6 +431,7 @@ export class Colmeia3D {
     return {
       fps: Math.round(this.fps || 60),
       profile: this.perfProfile,
+      autoBoosted: Boolean(this._autoBoosted),
       drawCalls: this.renderer?.info?.render?.calls || 0,
       triangles: this.renderer?.info?.render?.triangles || 0,
       agents: this.agentes.size,
@@ -589,9 +600,12 @@ export class Colmeia3D {
   }
 
   stepZoom(direction) {
+    this.markActive();
     const { panX, panY, zoom } = this.rig;
-    const nextZoom = clamp(zoom / ZOOM_STEP ** direction, ZOOM_MIN, ZOOM_MAX);
-    this._moverCamera(panX, panY, nextZoom, 0);
+    const base = this._targetZoom ?? zoom;
+    const nextZoom = clamp(base / ZOOM_STEP ** direction, ZOOM_MIN, ZOOM_MAX);
+    this._targetZoom = null;
+    this._moverCamera(panX, panY, nextZoom, this.reducedMotion ? 0 : 0.2);
   }
 
   panBy(dx, dy) {
@@ -1382,8 +1396,10 @@ export class Colmeia3D {
       'wheel',
       (e) => {
         e.preventDefault();
+        this.markActive();
         if (this.cameraAnim) this.cameraAnim.vivo = false;
-        this.rig.zoom = clamp(this.rig.zoom * Math.exp(e.deltaY * 0.001), ZOOM_MIN, ZOOM_MAX);
+        const baseZoom = this._targetZoom ?? this.rig.zoom;
+        this._targetZoom = clamp(baseZoom * Math.exp(e.deltaY * 0.0011), ZOOM_MIN, ZOOM_MAX);
       },
       { passive: false }
     );
@@ -1494,6 +1510,21 @@ export class Colmeia3D {
 
     const k = duro ? 1 : 1 - Math.exp(-dt * 3.0);
     this.rig.hh += (hh - this.rig.hh) * k;
+
+    // Interpolação suave de zoom no scroll/roda do mouse (60/120/144Hz manteiga)
+    if (this._targetZoom !== null) {
+      if (duro || this.reducedMotion) {
+        this.rig.zoom = this._targetZoom;
+        this._targetZoom = null;
+      } else {
+        const kz = 1 - Math.exp(-dt * 16);
+        this.rig.zoom += (this._targetZoom - this.rig.zoom) * kz;
+        if (Math.abs(this._targetZoom - this.rig.zoom) < 0.0008) {
+          this.rig.zoom = this._targetZoom;
+          this._targetZoom = null;
+        }
+      }
+    }
 
     const h = this.rig.hh * this.rig.zoom;
     const worldPerPx = (2 * h) / H;
@@ -1715,6 +1746,13 @@ export class Colmeia3D {
     this.markActive();
   }
 
+  setAutoFpsGuard(enabled) {
+    this.autoFpsGuard = Boolean(enabled);
+    if (!this.autoFpsGuard) {
+      this._lowFpsStrikes = 0;
+    }
+  }
+
   setShowOrgLinks(visible) {
     this.showOrgLinks = Boolean(visible);
     if (this.grupoFiosOrg) this.grupoFiosOrg.visible = this.showOrgLinks;
@@ -1723,7 +1761,7 @@ export class Colmeia3D {
 
   _hasActiveAgentsOrFx() {
     if (this.feixes.length > 0 || this.fogos.length > 0 || this.dragState) return true;
-    if (this.cameraAnim?.vivo) return true;
+    if (this.cameraAnim?.vivo || this._targetZoom !== null) return true;
     for (const ag of this.agentes.values()) {
       if (ag.data && ['trabalhando', 'em_andamento', 'pensando', 'preparando_resposta', 'corrigindo'].includes(ag.data.status)) {
         return true;
@@ -1737,7 +1775,13 @@ export class Colmeia3D {
     this._pedido = requestAnimationFrame(() => this._loop());
     if (document.hidden) return;
     let bruto = this.relogio.getDelta();
-    const isIdle = this.adaptiveFpsEnabled && (performance.now() - this._lastInteractionAt > 3000) && !this._hasActiveAgentsOrFx();
+    // Em 'max_fps', nunca limita em idle -> roda na taxa nativa máxima do monitor (60/120/144/240Hz)!
+    const allowIdleThrottle = this.perfProfile !== 'max_fps';
+    const isIdle =
+      allowIdleThrottle &&
+      this.adaptiveFpsEnabled &&
+      performance.now() - this._lastInteractionAt > 3000 &&
+      !this._hasActiveAgentsOrFx();
     if (this.perfProfile === 'eco' || isIdle) {
       const targetStep = this.perfProfile === 'eco' ? 1 / 24 : 1 / 18;
       this._acum += bruto;
@@ -1752,6 +1796,29 @@ export class Colmeia3D {
       this.fps = this._fpsFrames / this._fpsAccum;
       this._fpsFrames = 0;
       this._fpsAccum = 0;
+      // Auto-Guard 60 FPS: em PCs mais fracos ou celulares, otimiza automaticamente se cair abaixo de 46 FPS em atividade
+      if (
+        this.autoFpsGuard &&
+        !isIdle &&
+        !this._autoBoosted &&
+        this.perfProfile !== 'eco' &&
+        this.perfProfile !== 'max_fps' &&
+        this.fps > 5 &&
+        this.fps < 46
+      ) {
+        this._lowFpsStrikes++;
+        if (this._lowFpsStrikes >= 4) {
+          this._autoBoosted = true;
+          this.renderer.setPixelRatio(1);
+          this.renderer.setSize(innerWidth, innerHeight, false);
+          this.renderer.shadowMap.enabled = false;
+          this.sol.castShadow = false;
+          this.cena.environment = null;
+          this.sombraSuja = true;
+        }
+      } else if (this.fps >= 54) {
+        this._lowFpsStrikes = 0;
+      }
     }
 
     const animando = passoAnims(dt);

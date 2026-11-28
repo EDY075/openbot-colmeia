@@ -334,6 +334,7 @@ export default {
           responseText?: string;
           decision?: 'aprovar' | 'reprovar';
           deliveryId?: string | null;
+          mediaPreviews?: Array<{ name: string; mimeType: string; dataUrl: string; relativePath?: string; isVideo?: boolean }>;
         }>(request);
         if (!body.chainId || !body.responseText?.trim()) {
           return jsonResponse({ error: 'chainId e responseText obrigatórios.' }, 400);
@@ -346,10 +347,36 @@ export default {
             responseText: body.responseText,
             decision: body.decision,
             deliveryId: body.deliveryId,
+            mediaPreviews: body.mediaPreviews,
           })
         );
       } catch (err) {
         return jsonResponse({ error: err instanceof Error ? err.message : 'Erro ao processar retorno da cadeia.' }, 400);
+      }
+    }
+
+    if (pathname === '/api/bridge/instagram-publish-result' && request.method === 'POST') {
+      if (!(await requireBridgeAuth(request, env))) {
+        return jsonResponse({ error: 'Token do Bridge inválido ou ausente.' }, 401);
+      }
+      try {
+        const body = await readJsonBody<{
+          chainId?: string;
+          ok?: boolean;
+          publishedUrl?: string | null;
+          detail?: string;
+        }>(request);
+        if (!body.chainId) return jsonResponse({ error: 'chainId obrigatório.' }, 400);
+        return jsonResponse(
+          await hub.reportInstagramPublishResult({
+            chainId: body.chainId,
+            ok: body.ok !== false,
+            publishedUrl: body.publishedUrl || null,
+            detail: body.detail || '',
+          })
+        );
+      } catch (err) {
+        return jsonResponse({ error: err instanceof Error ? err.message : 'Erro ao registrar publicação Instagram.' }, 400);
       }
     }
 
@@ -684,24 +711,45 @@ export default {
         }
 
         if (pathname === '/api/org/instagram/publish' && request.method === 'POST') {
-          const body = await readJsonBody<{ chainId?: string; imageUrl?: string; caption?: string }>(request);
+          const body = await readJsonBody<{
+            chainId?: string;
+            imageUrl?: string;
+            caption?: string;
+            publishTarget?: 'feed' | 'carousel' | 'stories' | 'reels' | 'highlight';
+            highlightTitle?: string;
+            mediaPaths?: string[];
+            autoConfirmOwner?: boolean;
+          }>(request);
           const snap = await hub.getSnapshot();
           const chain = (snap.org.chains || []).find((c) => c.id === body.chainId);
           if (!chain || chain.stage !== 'aprovado_final') {
             return jsonResponse({ error: 'Publicação bloqueada: a peça precisa estar 100% aprovada na cadeia (QA Visual → Diretor → Boss).' }, 400);
           }
-          if (snap.org.instagram?.requireOwnerApprovalBeforePublish !== false && !chain.ownerConfirmed) {
-            return jsonResponse({ error: 'Confirme primeiro o recebimento na Caixa de Entregas Finais antes de publicar no Instagram.' }, 400);
-          }
+          const igCfg = snap.org.instagram;
           const token = (env.INSTAGRAM_ACCESS_TOKEN || '').trim();
           const igId = (env.INSTAGRAM_ACCOUNT_ID || '').trim();
-          if (!token || !igId) {
-            return jsonResponse(
-              {
-                error: 'Secrets INSTAGRAM_ACCESS_TOKEN e INSTAGRAM_ACCOUNT_ID não configurados na Cloudflare. Configure-os via wrangler secret put ou publique via Meta Business Suite.',
-              },
-              400
-            );
+          const useOpenBotLocal =
+            igCfg?.connectionMode === 'openbot_browser' ||
+            (!token || !igId);
+
+          if (useOpenBotLocal) {
+            try {
+              const res = await hub.dispatchInstagramPublishViaOpenBot({
+                chainId: chain.id,
+                publishTarget: body.publishTarget || 'feed',
+                highlightTitle: body.highlightTitle,
+                caption: body.caption,
+                mediaPaths: body.mediaPaths,
+                autoConfirmOwner: body.autoConfirmOwner !== false,
+              });
+              return jsonResponse(res);
+            } catch (err) {
+              return jsonResponse({ error: err instanceof Error ? err.message : 'Erro ao despachar publicação ao OpenBot.' }, 400);
+            }
+          }
+
+          if (igCfg?.requireOwnerApprovalBeforePublish !== false && !chain.ownerConfirmed && !body.autoConfirmOwner) {
+            return jsonResponse({ error: 'Confirme primeiro o recebimento na Caixa de Entregas Finais antes de publicar no Instagram.' }, 400);
           }
           const imageUrl = String(body.imageUrl || '').trim();
           const caption = String(body.caption || chain.deliverableText || chain.prompt).trim();
@@ -726,13 +774,12 @@ export default {
           if (!pubRes.ok || !pubData.id) {
             return jsonResponse({ error: pubData.error?.message || 'Falha ao publicar mídia na Meta Graph API.' }, 502);
           }
-          await hub.updateInstagramConfig({
-            publishedCount: (snap.org.instagram?.publishedCount || 0) + 1,
-            lastTestAt: Date.now(),
-            lastTestStatus: 'conectado',
-            lastTestDetail: `Última publicação oficial confirmada (ID ${pubData.id}).`,
+          await hub.reportInstagramPublishResult({
+            chainId: chain.id,
+            ok: true,
+            detail: `Publicado via Meta Graph API oficial (ID ${pubData.id}).`,
           });
-          return jsonResponse({ ok: true, mediaId: pubData.id, creationId: createData.id });
+          return jsonResponse({ ok: true, mode: 'meta_graph_api', mediaId: pubData.id, creationId: createData.id });
         }
 
         const matPreviewMatch = pathname.match(/^\/api\/materials\/([^/]+)\/preview$/);
@@ -762,6 +809,12 @@ export default {
         const orgChainOwnerMatch = pathname.match(/^\/api\/org\/chains\/([^/]+)\/confirm-owner$/);
         if (orgChainOwnerMatch && request.method === 'POST') {
           return jsonResponse(await hub.confirmChainOwnerDelivery(decodeURIComponent(orgChainOwnerMatch[1])));
+        }
+
+        const orgChainReviseMatch = pathname.match(/^\/api\/org\/chains\/([^/]+)\/request-revision$/);
+        if (orgChainReviseMatch && request.method === 'POST') {
+          const body = await readJsonBody<{ note?: string }>(request);
+          return jsonResponse(await hub.requestChainOwnerRevision(decodeURIComponent(orgChainReviseMatch[1]), body.note || ''));
         }
 
         if (pathname === '/api/org/council/session' && request.method === 'POST') {

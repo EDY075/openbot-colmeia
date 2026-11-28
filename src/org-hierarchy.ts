@@ -85,6 +85,15 @@ export interface OrgPlaybook {
 }
 
 export type InstagramConnectionMode = 'meta_graph_api' | 'meta_business_suite' | 'openbot_browser';
+export type InstagramPublishTarget = 'feed' | 'carousel' | 'stories' | 'reels' | 'highlight';
+
+export interface ChainMediaPreview {
+  name: string;
+  mimeType: string;
+  dataUrl: string;
+  relativePath?: string;
+  isVideo?: boolean;
+}
 
 export interface InstagramStudioConfig {
   accountHandle: string;
@@ -102,7 +111,7 @@ export interface InstagramStudioConfig {
 export function defaultInstagramConfig(): InstagramStudioConfig {
   return {
     accountHandle: '',
-    connectionMode: 'meta_graph_api',
+    connectionMode: 'openbot_browser',
     defaultAspect: '4:5',
     requireOwnerApprovalBeforePublish: true,
     preferAuthenticMedia: true,
@@ -114,8 +123,8 @@ export function defaultInstagramConfig(): InstagramStudioConfig {
       'Ordem das telas, capa, alt-text, conta de destino e confirmação final do Ed',
     ],
     lastTestAt: null,
-    lastTestStatus: 'nao_testado',
-    lastTestDetail: 'Configure a conta @handle e o método de conexão (Meta Graph API oficial ou Meta Business Suite / OpenBot).',
+    lastTestStatus: 'pronto_manual',
+    lastTestDetail: 'Pronto via Sessão OpenBot Local (Feed, Carrossel, Stories, Reels e Destaques após sua aprovação visual).',
     publishedCount: 0,
   };
 }
@@ -186,6 +195,12 @@ export interface ApprovalChainItem {
   finopsPlan: FinOpsRecommendation;
   reworkCount: number;
   deliverableText: string;
+  mediaPreviews?: ChainMediaPreview[];
+  publishTarget?: InstagramPublishTarget;
+  highlightTitle?: string;
+  publishStatus?: 'nao_publicado' | 'enfileirado_openbot' | 'publicado' | 'erro';
+  publishDetail?: string;
+  publishedUrl?: string | null;
   ownerConfirmed: boolean;
   history: ApprovalHistoryEntry[];
   createdAt: number;

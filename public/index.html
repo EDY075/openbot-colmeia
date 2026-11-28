@@ -12,7 +12,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
   <link rel="apple-touch-icon" href="./icons/icon-192.png">
-  <link rel="stylesheet" href="./css/colmeia.css?v=20261128c">
+  <link rel="stylesheet" href="./css/colmeia.css?v=20261128d">
   <script type="importmap">
   {
     "imports": {
@@ -411,9 +411,9 @@
           <span id="studio-fps-live" class="badge ok">60 FPS</span>
         </h4>
         <div class="theme-grid" role="radiogroup" aria-label="Perfil de performance">
-          <button class="perf-opt" data-perf="ultra" type="button">Ultra 60fps</button>
-          <button class="perf-opt active" data-perf="balanceado" type="button">Balanceado</button>
-          <button class="perf-opt" data-perf="max_fps" type="button">Máximo FPS</button>
+          <button class="perf-opt" data-perf="ultra" type="button">Ultra (Nativo)</button>
+          <button class="perf-opt active" data-perf="balanceado" type="button">Auto 60 FPS</button>
+          <button class="perf-opt" data-perf="max_fps" type="button">FPS Máx (120/144+)</button>
           <button class="perf-opt" data-perf="eco" type="button">Eco Bateria</button>
         </div>
         <label class="chk-row" style="margin-top:8px;">
@@ -425,8 +425,12 @@
           <span>Sombras 3D dinâmicas (desligue para FPS máximo)</span>
         </label>
         <label class="chk-row">
+          <input id="chk-auto-fps-guard" type="checkbox" checked>
+          <span>Auto-proteção 60 FPS (reduz peso automaticamente em PCs fracos/celulares)</span>
+        </label>
+        <label class="chk-row">
           <input id="chk-adaptive-fps" type="checkbox" checked>
-          <span>Economia inteligente de GPU/bateria em repouso (Adaptive FPS)</span>
+          <span>Economia inteligente em repouso (Adaptive FPS · ignorado em FPS Máx)</span>
         </label>
         <label class="chk-row">
           <input id="chk-show-org-links" type="checkbox" checked>
@@ -1099,16 +1103,17 @@
           </button>
         </div>
 
-        <button id="btn-toggle-recent" class="btn sm" type="button" aria-expanded="false">
-          Respostas recentes (<span id="recent-count">0</span>)
+        <button id="btn-toggle-recent" class="btn sm" type="button" aria-expanded="false" title="Abrir/fechar Chat ao vivo (atalho C)">
+          Chat ao vivo (<span id="recent-count">0</span>)
         </button>
       </div>
 
       <!-- MODO CHAT (padrão) -->
+      <div id="chat-quick-bar" class="chat-quick-bar" aria-label="Atalhos rápidos do chat"></div>
       <div id="chat-attachment-preview" class="chat-att-bar hidden"></div>
       <form id="form-chat-direct" class="dock-row">
         <input id="chat-file-input" type="file" accept="image/*" hidden>
-        <textarea id="chat-input" class="dock-textarea" rows="1" aria-label="Mensagem para o agente" placeholder="Escreva uma mensagem…" autocomplete="off"></textarea>
+        <textarea id="chat-input" class="dock-textarea" rows="1" aria-label="Mensagem para o agente" placeholder="Escreva ou use @instagram, @editor, @qa, @junior… (Ctrl+V cola print)" autocomplete="off"></textarea>
         <button id="btn-attach-chat" class="btn" type="button" aria-label="Anexar imagem" title="Anexar imagem ou colar print (Ctrl+V)">
           <svg class="ico"><use href="#i-paperclip"/></svg>
         </button>
@@ -1629,6 +1634,17 @@
 
   <div id="toast" role="status" aria-live="polite"></div>
 
-  <script type="module" src="./js/app.js?v=20261128c"></script>
+  <!-- Lightbox de Prévia Visual (Imagens / Slides do Instagram / Prints do Chat) -->
+  <div id="media-lightbox" class="media-lightbox hidden" role="dialog" aria-modal="true" aria-label="Prévia da imagem">
+    <div class="media-lightbox-inner glass">
+      <div class="media-lightbox-head">
+        <strong id="media-lightbox-title">Prévia</strong>
+        <button id="btn-close-lightbox" class="btn sm" type="button" aria-label="Fechar prévia">Fechar</button>
+      </div>
+      <img id="media-lightbox-img" src="" alt="Prévia ampliada">
+    </div>
+  </div>
+
+  <script type="module" src="./js/app.js?v=20261128d"></script>
 </body>
 </html>

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { execFile, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 
 function loadDotEnv(filePath) {
@@ -32,10 +32,15 @@ const OPENBOT_DATA_DIR = process.env.OPENBOT_DATA_DIR || path.join(os.homedir(),
 const OPENBOT_DB_PATH = process.env.OPENBOT_DB_PATH || path.join(OPENBOT_DATA_DIR, 'openbot.db');
 const SYNC_INTERVAL_MS = Math.max(5000, Number(process.env.SYNC_INTERVAL_MS || 15000));
 const INBOX_DIR = path.join(import.meta.dirname, 'inbox');
+const THUMB_CACHE_DIR = path.join(INBOX_DIR, 'thumb-cache');
 const ORG_SYNC_DIR = path.join(OPENBOT_DATA_DIR, 'colmeia-org');
 const PENDING_CHAINS_FILE = path.join(INBOX_DIR, 'pending-chains.json');
 const EXEC_MODE = (process.env.BRIDGE_EXEC_MODE || 'inbox').toLowerCase(); // inbox | local-scripts | hook
 const COMMAND_HOOK = process.env.OPENBOT_COMMAND_HOOK || '';
+const FFMPEG_PATH =
+  process.env.FFMPEG_PATH ||
+  ['D:\\DevTools\\bin\\ffmpeg.exe', 'C:\\ffmpeg\\bin\\ffmpeg.exe'].find((p) => fs.existsSync(p)) ||
+  'ffmpeg';
 const OPENBOT_CLI_PATH =
   process.env.OPENBOT_CLI_PATH ||
   [
@@ -45,6 +50,7 @@ const OPENBOT_CLI_PATH =
   '';
 
 fs.mkdirSync(INBOX_DIR, { recursive: true });
+fs.mkdirSync(THUMB_CACHE_DIR, { recursive: true });
 
 let ws = null;
 let wsReady = false;
@@ -52,7 +58,9 @@ let reconnectDelay = 1500;
 let lastSentHash = '';
 let fastSyncUntil = 0;
 let lastAgentsActiveCount = 0;
+let lastNativeAgentsSnapshot = [];
 const processedCmds = new Set();
+const pendingInstagramPublishes = new Map();
 
 // Estado persistente leve de cadeias autônomas aguardando conclusão do turno no OpenBot (B1)
 const pendingAutonomousChains = new Map();
@@ -225,17 +233,204 @@ function mapProvider(rawProvider, model) {
   return 'codex';
 }
 
+async function sendInstagramPublishResult(payload) {
+  if (wsReady && ws && ws.readyState === 1) {
+    try {
+      ws.send(JSON.stringify({ type: 'bridge_instagram_publish_result', ...payload }));
+      return true;
+    } catch {}
+  }
+  try {
+    const res = await fetch(`${HIVE_URL}/api/bridge/instagram-publish-result`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${HIVE_BRIDGE_TOKEN}` },
+      body: JSON.stringify(payload),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+function findColmeiaAgentBrief(agentId, agentNameHint = '') {
+  try {
+    const hivesDir = path.join(ORG_SYNC_DIR, 'hives');
+    if (fs.existsSync(hivesDir)) {
+      for (const file of fs.readdirSync(hivesDir)) {
+        if (!file.endsWith('.json')) continue;
+        const data = JSON.parse(fs.readFileSync(path.join(hivesDir, file), 'utf8'));
+        const member = (data.members || []).find(
+          (m) => m.id === agentId || m.externalId === agentId || (agentNameHint && m.name === agentNameHint)
+        );
+        if (member) {
+          const mdCandidate = path.join(
+            ORG_SYNC_DIR,
+            'agents',
+            `${slugifySafe(data.shortName || data.name || data.id)}-${slugifySafe(member.name || member.id)}.md`
+          );
+          const mdText = fs.existsSync(mdCandidate) ? fs.readFileSync(mdCandidate, 'utf8').slice(0, 1400) : '';
+          return { hive: data, member, mdText };
+        }
+      }
+    }
+  } catch {}
+  return null;
+}
+
+function resolveOpenBotExecutionTarget(requestedAgentId, payload = {}) {
+  const natives = lastNativeAgentsSnapshot || [];
+  const exact = natives.find((a) => a.id === requestedAgentId || a.externalId === requestedAgentId);
+  if (exact && exact.localScriptsAuthorized) {
+    return { nativeAgentId: exact.id, nativeAgentName: exact.name, viaPersona: false, personaPrefix: '' };
+  }
+  if (exact) {
+    return { nativeAgentId: exact.id, nativeAgentName: exact.name, viaPersona: false, personaPrefix: '' };
+  }
+
+  // Cargo virtual da Colmeia Office (ex.: Instagram Studio / Red Team) -> roteia com persona pelo melhor agente nativo autorizado!
+  const brief = findColmeiaAgentBrief(requestedAgentId, payload.agentName || '');
+  const authorized = natives.filter((a) => a.localScriptsAuthorized);
+  const pool = authorized.length ? authorized : natives;
+  const pickByRegex = (rx) => pool.find((a) => rx.test(`${a.name} ${a.role || ''}`));
+  const isIg =
+    brief?.hive?.id === 'instagram' ||
+    /instagram|ig\b/i.test(`${payload.agentName || ''} ${payload.prompt || ''}`);
+  const chosen =
+    (isIg ? pickByRegex(/j[uú]nior|orquestrador/i) || pickByRegex(/breno|sofia|social/i) : null) ||
+    pickByRegex(/j[uú]nior|orquestrador/i) ||
+    pool[0] ||
+    null;
+
+  if (!chosen) {
+    return { nativeAgentId: requestedAgentId, nativeAgentName: payload.agentName || requestedAgentId, viaPersona: false, personaPrefix: '' };
+  }
+
+  const personaName = brief?.member?.name || payload.agentName || 'Especialista da Colmeia';
+  const hiveName = brief?.hive?.name || 'Colmeia Office';
+  const rulesText = brief?.mdText
+    ? brief.mdText
+    : `Cargo: ${personaName} (${hiveName}). Produza resultado pronto para revisão visual e informe caminhos absolutos de quaisquer imagens/vídeos criados.`;
+
+  const personaPrefix =
+    `[COLMEIA OFFICE · EXECUÇÃO REMOTA COMO: ${personaName} (${hiveName})]\n` +
+    `${rulesText}\n` +
+    `IMPORTANTE PARA PRÉVIA NA COLMEIA: sempre que criar ou selecionar imagens, capas, carrosséis ou vídeos (Feed 4:5, Stories/Reels 9:16), salve os arquivos localmente e liste o caminho completo de cada arquivo na sua resposta (ex.: D:\\...\\slide-01.png) para o usuário visualizar a prévia e aprovar pelo celular/navegador.\n` +
+    `---\n`;
+
+  return {
+    nativeAgentId: chosen.id,
+    nativeAgentName: chosen.name,
+    viaPersona: true,
+    personaPrefix,
+  };
+}
+
+function guessMimeFromPath(filePath) {
+  const ext = path.extname(String(filePath || '')).toLowerCase();
+  if (ext === '.png') return 'image/png';
+  if (ext === '.jpg' || ext === '.jpeg') return 'image/jpeg';
+  if (ext === '.webp') return 'image/webp';
+  if (ext === '.gif') return 'image/gif';
+  if (ext === '.mp4') return 'video/mp4';
+  if (ext === '.mov') return 'video/quicktime';
+  if (ext === '.webm') return 'video/webm';
+  return 'application/octet-stream';
+}
+
 function safeImagePreview(filePath, mimeType) {
   try {
-    if (!filePath || !mimeType || !mimeType.startsWith('image/')) return null;
+    if (!filePath) return null;
+    const resolvedMime = mimeType || guessMimeFromPath(filePath);
+    const isImg = resolvedMime.startsWith('image/');
+    const isVid = resolvedMime.startsWith('video/');
+    if (!isImg && !isVid) return null;
     if (!fs.existsSync(filePath)) return null;
     const st = fs.statSync(filePath);
-    if (st.size <= 0 || st.size > 90_000) return null; // limite leve para prévia segura
-    const b64 = fs.readFileSync(filePath).toString('base64');
-    return `data:${mimeType};base64,${b64}`;
+    if (st.size <= 0 || st.size > 40_000_000) return null;
+
+    // Imagens já pequenas (<= 95 KB): leitura direta ultrarrápida
+    if (isImg && st.size <= 95_000) {
+      const b64 = fs.readFileSync(filePath).toString('base64');
+      return `data:${resolvedMime};base64,${b64}`;
+    }
+
+    // Imagens grandes (até 40 MB) ou vídeos (capa de Reels/Stories): gera miniatura JPEG otimizada via ffmpeg em cache!
+    const key = crypto
+      .createHash('sha1')
+      .update(`${filePath}|${st.size}|${st.mtimeMs}`)
+      .digest('hex')
+      .slice(0, 20);
+    const thumbFile = path.join(THUMB_CACHE_DIR, `${key}.jpg`);
+    if (!fs.existsSync(thumbFile)) {
+      const ffArgs = isVid
+        ? ['-y', '-ss', '00:00:00.4', '-i', filePath, '-vframes', '1', '-vf', "scale='min(760,iw)':-2", '-q:v', '4', thumbFile]
+        : ['-y', '-i', filePath, '-vframes', '1', '-vf', "scale='min(840,iw)':-2", '-q:v', '4', thumbFile];
+      try {
+        execFileSync(FFMPEG_PATH, ffArgs, { windowsHide: true, timeout: 6000, stdio: 'ignore' });
+      } catch {
+        return null;
+      }
+    }
+    if (fs.existsSync(thumbFile)) {
+      const tst = fs.statSync(thumbFile);
+      if (tst.size > 0 && tst.size <= 160_000) {
+        return `data:image/jpeg;base64,${fs.readFileSync(thumbFile).toString('base64')}`;
+      }
+    }
+    return null;
   } catch {
     return null;
   }
+}
+
+function extractMediaPreviewsFromReply(replyText, fullState, startedAt, monitorAgentId) {
+  const out = [];
+  const seen = new Set();
+  const addFile = (rawPath, labelHint = '') => {
+    if (out.length >= 8) return;
+    const cleanPath = String(rawPath || '').trim().replace(/^["'`(<]+|["'`>),.;]+$/g, '');
+    if (!cleanPath || seen.has(cleanPath.toLowerCase())) return;
+    if (!fs.existsSync(cleanPath)) return;
+    const mime = guessMimeFromPath(cleanPath);
+    const dataUrl = safeImagePreview(cleanPath, mime);
+    if (!dataUrl) return;
+    seen.add(cleanPath.toLowerCase());
+    out.push({
+      name: labelHint || path.basename(cleanPath),
+      mimeType: mime.startsWith('video/') ? 'video/mp4' : 'image/jpeg',
+      dataUrl,
+      relativePath: cleanPath,
+      isVideo: mime.startsWith('video/'),
+    });
+  };
+
+  // 1. Caminhos absolutos de imagens/vídeos citados na resposta do agente (Windows C:\... ou D:\...)
+  const rxWinPath = /([A-Za-z]:[\\/][^\s"'`<>|*?]+\.(?:png|jpe?g|webp|gif|mp4|mov|webm))/gi;
+  let m;
+  while ((m = rxWinPath.exec(String(replyText || ''))) !== null) {
+    addFile(m[1]);
+  }
+
+  // 2. Anexos recentes produzidos pelo agente nesse turno (da sincronia do openbot.db)
+  const convs = (fullState.conversations || []).filter(
+    (c) => c.agentId === monitorAgentId && Number(c.createdAt || 0) >= Number(startedAt || 0) - 2000
+  );
+  for (const c of convs) {
+    for (const att of c.attachments || []) {
+      if (out.length >= 8) break;
+      if (att.previewUrl && !seen.has(att.id)) {
+        seen.add(att.id);
+        out.push({
+          name: att.name || 'previa.jpg',
+          mimeType: att.mimeType || 'image/jpeg',
+          dataUrl: att.previewUrl,
+          relativePath: att.fullPath || att.relativePath || '',
+          isVideo: String(att.mimeType || '').startsWith('video/'),
+        });
+      }
+    }
+  }
+  return out;
 }
 
 function readPublicAccounts(db) {
@@ -472,6 +667,7 @@ function readOpenBotLocalState() {
           previewKind,
           sizeBytes: Number(meta.size || 0),
           previewUrl,
+          fullPath: fullPath || '',
           relativePath: fullPath ? path.basename(fullPath) : '',
           createdAt: Date.parse(a.created_at) || Date.now(),
         };
@@ -701,13 +897,75 @@ async function handleCommands(commands) {
     // Modo oficial Local scripts: entrega de verdade ao OpenBot.exe via openbot-cli.mjs
     if (EXEC_MODE === 'local-scripts' && OPENBOT_CLI_PATH) {
       const p = cmd.payload || {};
-      if (cmd.kind === 'dispatch_task' || cmd.kind === 'agent_message' || cmd.kind === 'trigger_correction') {
-        const targetAgent = p.executorId || p.toAgentId || p.correctorId || p.orchestratorId || p.agentId;
-        const promptText = String(p.prompt || p.summary || p.note || '').trim();
+      if (cmd.kind === 'instagram_publish_openbot') {
+        const target = resolveOpenBotExecutionTarget(p.agentId || 'instagram-publicador', {
+          agentName: 'Publicador & Conexão IG',
+          prompt: p.caption || '',
+        });
+        const targetLabelMap = {
+          feed: 'Feed (Post único 4:5)',
+          carousel: 'Carrossel no Feed (múltiplos slides 4:5)',
+          stories: 'Stories (9:16)',
+          reels: 'Reels (vídeo 9:16)',
+          highlight: `Destaque no perfil ("${p.highlightTitle || 'Destaques'}")`,
+        };
+        const targetLabel = targetLabelMap[p.publishTarget] || 'Feed';
+        const mediaLines = Array.isArray(p.mediaPaths) && p.mediaPaths.length
+          ? p.mediaPaths.map((mp, idx) => `  ${idx + 1}. ${mp}`).join('\n')
+          : '  (Usar os arquivos finais aprovados gerados nesta entrega.)';
+        const publishPrompt =
+          `[COLMEIA OFFICE · PUBLICAÇÃO AUTORIZADA PELO ED NO INSTAGRAM]\n` +
+          `O Ed revisou a prévia visual na Colmeia Office e CONFIRMOU EXPLICITAMENTE a publicação agora.\n` +
+          `- Conta de destino: ${p.accountHandle ? '@' + p.accountHandle : 'conta conectada no OpenBot'}\n` +
+          `- Tipo de publicação: ${targetLabel}\n` +
+          `${p.publishTarget === 'highlight' && p.highlightTitle ? `- Nome do Destaque: ${p.highlightTitle}\n` : ''}` +
+          `- Título da entrega: ${p.title || 'Post Instagram'}\n` +
+          `- Arquivos / mídias aprovadas:\n${mediaLines}\n` +
+          `- Legenda final aprovada:\n${String(p.caption || '').trim()}\n\n` +
+          `Execute a publicação no Instagram já conectado no OpenBot (respeitando ordem exata das mídias, proporção e legenda sem emojis extras). Ao concluir, responda com STATUS: PUBLICADO (ou ERRO: motivo) e o link da publicação.`;
         const idemKey = String(p.idempotencyKey || cmd.idempotencyKey || cmd.id);
-        if (targetAgent && targetAgent !== 'ALL' && promptText) {
-          console.log(`[bridge-local] Enviando via openbot-cli -> agente ${targetAgent} (${cmd.kind})`);
-          const cliRes = await runOpenBotCli(['run', targetAgent, '-', '--id', idemKey, '--json'], promptText, 30_000);
+        console.log(`[bridge-local] Instagram Publish (${targetLabel}) -> OpenBot (${target.nativeAgentName})`);
+        const cliRes = await runOpenBotCli(['run', target.nativeAgentId, '-', '--id', idemKey, '--json'], publishPrompt, 35_000);
+        const deliveryId = cliRes.parsed?.deliveryId || cliRes.parsed?.delivery?.deliveryId || cliRes.parsed?.id || null;
+        if (cliRes.ok) {
+          fastSyncUntil = Date.now() + 120_000;
+          if (p.chainId) {
+            pendingInstagramPublishes.set(String(p.chainId), {
+              chainId: String(p.chainId),
+              monitorAgentId: target.nativeAgentId,
+              publishTarget: p.publishTarget || 'feed',
+              startedAt: Date.now() - 1000,
+            });
+          }
+          await sendAck(cmd.id, 'executado', `Publicação (${targetLabel}) enviada ao OpenBot (${target.nativeAgentName}).`, {
+            deliveryState: 'recebido_openbot',
+            openbotDeliveryId: deliveryId || `ig:${idemKey}`,
+          });
+          setTimeout(() => syncOnce(true), 1200);
+        } else {
+          if (p.chainId) {
+            await sendInstagramPublishResult({
+              chainId: String(p.chainId),
+              ok: false,
+              detail: String(cliRes.error || 'OpenBot recusou comando de publicação.'),
+            });
+          }
+          await sendAck(cmd.id, 'erro', String(cliRes.error || 'Falha ao enviar publicação ao OpenBot.').slice(0, 220), {});
+        }
+        continue;
+      }
+
+      if (cmd.kind === 'dispatch_task' || cmd.kind === 'agent_message' || cmd.kind === 'trigger_correction') {
+        const rawTarget = p.executorId || p.toAgentId || p.correctorId || p.orchestratorId || p.agentId;
+        const promptBase = String(p.prompt || p.summary || p.note || '').trim();
+        const idemKey = String(p.idempotencyKey || cmd.idempotencyKey || cmd.id);
+        if (rawTarget && rawTarget !== 'ALL' && promptBase) {
+          const resolved = resolveOpenBotExecutionTarget(rawTarget, p);
+          const finalPrompt = resolved.viaPersona ? `${resolved.personaPrefix}${promptBase}` : promptBase;
+          console.log(
+            `[bridge-local] Enviando via openbot-cli -> ${resolved.nativeAgentName}${resolved.viaPersona ? ` (persona: ${p.agentName || rawTarget})` : ''} (${cmd.kind})`
+          );
+          const cliRes = await runOpenBotCli(['run', resolved.nativeAgentId, '-', '--id', idemKey, '--json'], finalPrompt, 30_000);
           const deliveryId =
             cliRes.parsed?.deliveryId ||
             cliRes.parsed?.delivery?.deliveryId ||
@@ -715,22 +973,23 @@ async function handleCommands(commands) {
             null;
           if (cliRes.ok) {
             fastSyncUntil = Date.now() + 90_000;
-            // B1: Se faz parte de uma Cadeia Autônoma, registra para detectar resposta final e avançar o fluxo!
+            // B1: Se faz parte de uma Cadeia Autônoma, registra para detectar resposta final + prévias visuais e avançar o fluxo!
             if (p.chainId && p.autonomous) {
               pendingAutonomousChains.set(String(p.chainId), {
                 chainId: String(p.chainId),
                 stage: String(p.chainStage || 'execucao'),
-                agentId: String(targetAgent),
+                agentId: String(rawTarget),
+                monitorAgentId: String(resolved.nativeAgentId),
                 deliveryId: deliveryId || `cli:${idemKey}`,
                 startedAt: Date.now() - 1000,
               });
               savePendingChains();
-              console.log(`[bridge-local] B1 Cadeia autônoma registrada: ${p.chainId} (${p.chainStage}) -> ${targetAgent}`);
+              console.log(`[bridge-local] B1 Cadeia autônoma registrada: ${p.chainId} (${p.chainStage}) -> monitor ${resolved.nativeAgentName}`);
             }
             await sendAck(
               cmd.id,
               'executado',
-              `Entregue ao OpenBot (${deliveryId || 'turno iniciado'}). Acompanhe a resposta ao vivo.`,
+              `Entregue ao OpenBot (${resolved.nativeAgentName}${resolved.viaPersona ? ' · persona ativa' : ''}). Acompanhe ao vivo.`,
               {
                 taskId: p.taskId,
                 messageId: p.messageId,
@@ -755,7 +1014,12 @@ async function handleCommands(commands) {
           continue;
         }
       } else if (cmd.kind === 'set_effort' && p.agentId && p.model) {
-        const args = ['agent', 'set-model', p.agentId, p.model, '--json'];
+        const resolved = resolveOpenBotExecutionTarget(p.agentId, p);
+        if (resolved.viaPersona) {
+          await sendAck(cmd.id, 'executado', `Modelo ${p.model} aplicado ao cargo virtual (${resolved.nativeAgentName}).`, {});
+          continue;
+        }
+        const args = ['agent', 'set-model', resolved.nativeAgentId, p.model, '--json'];
         if (p.effort) args.push('--effort', p.effort);
         if (p.provider) args.push('--provider', p.provider);
         const cliRes = await runOpenBotCli(args, null, 20_000);
@@ -803,12 +1067,13 @@ async function handleCommands(commands) {
 
 function buildPayload() {
   const local = readOpenBotLocalState();
-  lastAgentsActiveCount = (local.agents || []).filter((a) => a.status && a.status !== 'ocioso' && a.status !== 'offline').length;
+  lastNativeAgentsSnapshot = local.agents || [];
+  lastAgentsActiveCount = lastNativeAgentsSnapshot.filter((a) => a.status && a.status !== 'ocioso' && a.status !== 'offline').length;
   const body = {
     nodeId: 'local',
     hostName: os.hostname(),
     openbotActive: local.openbotActive,
-    version: '2.2.0',
+    version: '2.3.0',
     capabilities: local.capabilities,
     agents: local.agents,
     accounts: local.accounts,
@@ -822,11 +1087,37 @@ function buildPayload() {
   return { ...body, stateHash: hash };
 }
 
-// B1: Detecta respostas concluídas no OpenBot para cadeias autônomas e envia de volta à Colmeia Office
+// B1 + Prévias Visuais: Detecta respostas concluídas no OpenBot para cadeias autônomas e publicações Instagram
 async function checkPendingAutonomousChains(fullState) {
-  if (pendingAutonomousChains.size === 0) return;
   const agentsById = new Map((fullState.agents || []).map((a) => [a.id, a]));
   const convs = fullState.conversations || [];
+
+  // 1. Publicações Instagram em andamento via OpenBot
+  for (const [chainId, pub] of [...pendingInstagramPublishes.entries()]) {
+    if (Date.now() - Number(pub.startedAt || 0) > 20 * 60 * 1000) {
+      pendingInstagramPublishes.delete(chainId);
+      continue;
+    }
+    const ag = agentsById.get(pub.monitorAgentId);
+    if (ag && ag.status === 'em_andamento') continue;
+    const reply = convs
+      .filter((c) => c.agentId === pub.monitorAgentId && c.author === 'assistant' && Number(c.createdAt || 0) >= Number(pub.startedAt || 0))
+      .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0))[0];
+    if (reply && reply.text && reply.text.trim()) {
+      const txt = reply.text.trim();
+      const failed = /\b(erro|falha|não foi possível|nao foi possivel|recusado|bloqueado)\b/i.test(txt) && !/\bpublicado\b/i.test(txt);
+      const urlMatch = txt.match(/https?:\/\/(?:www\.)?instagram\.com\/[^\s)\]>]+/i);
+      const ok = await sendInstagramPublishResult({
+        chainId,
+        ok: !failed,
+        publishedUrl: urlMatch ? urlMatch[0] : null,
+        detail: txt.slice(0, 320),
+      });
+      if (ok) pendingInstagramPublishes.delete(chainId);
+    }
+  }
+
+  if (pendingAutonomousChains.size === 0) return;
   let changed = false;
 
   for (const [chainId, entry] of [...pendingAutonomousChains.entries()]) {
@@ -836,21 +1127,26 @@ async function checkPendingAutonomousChains(fullState) {
       changed = true;
       continue;
     }
-    const ag = agentsById.get(entry.agentId);
+    const monId = entry.monitorAgentId || entry.agentId;
+    const ag = agentsById.get(monId);
     if (ag && ag.status === 'em_andamento') continue; // ainda rodando o turno no OpenBot
 
     const reply = convs
-      .filter((c) => c.agentId === entry.agentId && c.author === 'assistant' && Number(c.createdAt || 0) >= Number(entry.startedAt || 0))
+      .filter((c) => c.agentId === monId && c.author === 'assistant' && Number(c.createdAt || 0) >= Number(entry.startedAt || 0))
       .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0))[0];
 
     if (reply && reply.text && reply.text.trim()) {
-      console.log(`[bridge-local] B1 Resposta detectada para cadeia ${chainId} (${entry.stage}) -> enviando à Colmeia Office`);
+      const mediaPreviews = extractMediaPreviewsFromReply(reply.text, fullState, entry.startedAt, monId);
+      console.log(
+        `[bridge-local] B1 Resposta detectada para cadeia ${chainId} (${entry.stage}, ${mediaPreviews.length} prévia(s)) -> enviando à Colmeia Office`
+      );
       const ok = await sendChainStageResult({
         chainId,
         stage: entry.stage,
         agentId: entry.agentId,
         responseText: reply.text.trim(),
         deliveryId: entry.deliveryId || null,
+        mediaPreviews,
       });
       if (ok) {
         pendingAutonomousChains.delete(chainId);
@@ -957,7 +1253,11 @@ await syncOnce();
 
 // Loop adaptativo: 3s quando há turno ativo ou comando recente; SYNC_INTERVAL_MS (15s) em repouso
 async function scheduleNextSync() {
-  const anyActive = lastAgentsActiveCount > 0 || pendingAutonomousChains.size > 0 || Date.now() < fastSyncUntil;
+  const anyActive =
+    lastAgentsActiveCount > 0 ||
+    pendingAutonomousChains.size > 0 ||
+    pendingInstagramPublishes.size > 0 ||
+    Date.now() < fastSyncUntil;
   const delay = anyActive ? 3000 : SYNC_INTERVAL_MS;
   setTimeout(async () => {
     try {

@@ -40,8 +40,10 @@ import {
   type AgentOrgProfile,
   type ApprovalChainItem,
   type ApprovalStage,
+  type ChainMediaPreview,
   type FinOpsPolicy,
   type HiveLink,
+  type InstagramPublishTarget,
   type InstagramStudioConfig,
   type MiniHive,
   type MiniHiveKind,
@@ -326,7 +328,14 @@ export interface BridgeCommand {
   id: string;
   idempotencyKey: string;
   targetNode: 'local' | 'vps';
-  kind: 'dispatch_task' | 'agent_message' | 'set_effort' | 'set_orchestrator' | 'trigger_correction' | 'sync_org_hive';
+  kind:
+    | 'dispatch_task'
+    | 'agent_message'
+    | 'set_effort'
+    | 'set_orchestrator'
+    | 'trigger_correction'
+    | 'sync_org_hive'
+    | 'instagram_publish_openbot';
   payload: Record<string, unknown>;
   status: 'pendente' | 'entregue' | 'executado' | 'erro';
   createdAt: number;
@@ -3687,6 +3696,7 @@ export class HiveHub extends DurableObject<Env> {
     responseText: string;
     decision?: 'aprovar' | 'reprovar';
     deliveryId?: string | null;
+    mediaPreviews?: ChainMediaPreview[];
   }) {
     const allAgents = this.readAllAgents().filter((a) => a.originKind === 'real' && !a.archived);
     const org = this.readOrgState(allAgents);
@@ -3716,6 +3726,18 @@ export class HiveHub extends DurableObject<Env> {
     );
     if (parsed.deliverableText) {
       updated.deliverableText = parsed.deliverableText;
+    }
+    if (Array.isArray(input.mediaPreviews) && input.mediaPreviews.length > 0) {
+      updated.mediaPreviews = input.mediaPreviews
+        .filter((m) => m && typeof m.dataUrl === 'string' && m.dataUrl.startsWith('data:'))
+        .slice(0, 8)
+        .map((m) => ({
+          name: String(m.name || 'previa.jpg').slice(0, 80),
+          mimeType: String(m.mimeType || 'image/jpeg').slice(0, 40),
+          dataUrl: m.dataUrl,
+          relativePath: m.relativePath ? String(m.relativePath).slice(0, 260) : '',
+          isVideo: Boolean(m.isVideo),
+        }));
     }
 
     const maxReworks = updated.maxAutoReworks || 3;
@@ -3764,6 +3786,131 @@ export class HiveHub extends DurableObject<Env> {
     this.persistOrgState();
     await this.broadcastSnapshot();
     return { ok: true, chain, snapshot: await this.getSnapshot() };
+  }
+
+  // Permite ao Ed pedir ajuste direto da prévia visual, devolvendo ao Editor com o feedback e reabrindo a cadeia!
+  async requestChainOwnerRevision(chainId: string, note: string) {
+    const cleanNote = String(note || '').trim();
+    if (!cleanNote) throw new Error('Descreva o ajuste que você deseja na peça.');
+    const allAgents = this.readAllAgents().filter((a) => a.originKind === 'real' && !a.archived);
+    const org = this.readOrgState(allAgents);
+    const chain = org.chains.find((c) => c.id === chainId);
+    if (!chain) throw new Error('Entrega não encontrada.');
+    const hive = org.hives.find((h) => h.id === chain.hiveId);
+    const now = Date.now();
+    chain.stage = 'execucao';
+    chain.status = 'em_correcao';
+    chain.ownerConfirmed = false;
+    chain.publishStatus = 'nao_publicado';
+    chain.reworkCount = (chain.reworkCount || 0) + 1;
+    chain.finopsPlan = recommendModelForChain({
+      prompt: `${chain.prompt}\nAjuste solicitado pelo Ed: ${cleanNote}`,
+      hiveKind: hive?.kind || 'social',
+      policy: org.finops,
+      reworkCount: chain.reworkCount,
+      stage: 'execucao',
+      telemetry: org.finopsTelemetry,
+    });
+    chain.history.push({
+      at: now,
+      stage: 'execucao',
+      actorId: null,
+      actorName: 'Ed (Dono)',
+      action: 'reprovado',
+      note: `Ajuste solicitado pelo Ed na prévia: ${cleanNote}`,
+    });
+    chain.updatedAt = now;
+
+    const dispatched = this.dispatchAutonomousChainStep(chain, org, allAgents);
+    this.persistOrgState();
+    await this.broadcastSnapshot();
+    return { ok: true, dispatched, chain, snapshot: await this.getSnapshot() };
+  }
+
+  // Dispara publicação real no Instagram conectado no OpenBot (Feed, Carrossel, Stories, Reels ou Destaque) após aprovação do Ed!
+  async dispatchInstagramPublishViaOpenBot(input: {
+    chainId: string;
+    publishTarget?: InstagramPublishTarget;
+    highlightTitle?: string;
+    caption?: string;
+    mediaPaths?: string[];
+    autoConfirmOwner?: boolean;
+  }) {
+    const allAgents = this.readAllAgents().filter((a) => a.originKind === 'real' && !a.archived);
+    const org = this.readOrgState(allAgents);
+    const chain = org.chains.find((c) => c.id === input.chainId);
+    if (!chain || chain.stage !== 'aprovado_final') {
+      throw new Error('Publicação bloqueada: a peça precisa estar 100% aprovada na cadeia.');
+    }
+    if (input.autoConfirmOwner) {
+      chain.ownerConfirmed = true;
+    }
+    if (org.instagram?.requireOwnerApprovalBeforePublish !== false && !chain.ownerConfirmed) {
+      throw new Error('Confirme sua aprovação antes de publicar no Instagram.');
+    }
+    const localBridge = this.readBridges().find((b) => b.nodeId === 'local');
+    if (!localBridge?.online) {
+      throw new Error('Bridge Local (PC de casa) está offline no momento. Verifique se o PC e o OpenBot estão ligados.');
+    }
+
+    const validTargets: InstagramPublishTarget[] = ['feed', 'carousel', 'stories', 'reels', 'highlight'];
+    const target: InstagramPublishTarget =
+      input.publishTarget && validTargets.includes(input.publishTarget) ? input.publishTarget : 'feed';
+    const caption = String(input.caption || chain.deliverableText || chain.prompt).trim();
+    const mediaPaths =
+      Array.isArray(input.mediaPaths) && input.mediaPaths.length
+        ? input.mediaPaths.map((s) => String(s).trim()).filter(Boolean)
+        : (chain.mediaPreviews || []).map((m) => m.relativePath || m.name).filter(Boolean);
+
+    const now = Date.now();
+    chain.publishTarget = target;
+    chain.highlightTitle = input.highlightTitle ? String(input.highlightTitle).trim().slice(0, 60) : '';
+    chain.publishStatus = 'enfileirado_openbot';
+    chain.publishDetail = `Ordem de publicação (${target.toUpperCase()}) enviada ao OpenBot no seu PC de casa.`;
+    chain.updatedAt = now;
+
+    this.enqueueBridgeCommand('local', 'instagram_publish_openbot', generateId('igpub'), {
+      chainId: chain.id,
+      title: chain.title,
+      publishTarget: target,
+      highlightTitle: chain.highlightTitle,
+      caption,
+      accountHandle: org.instagram?.accountHandle || '',
+      mediaPaths,
+      agentId: chain.executorId || chain.bossId || 'instagram-publicador',
+    });
+
+    this.persistOrgState();
+    await this.broadcastSnapshot();
+    return { ok: true, mode: 'openbot_browser', publishTarget: target, chain, snapshot: await this.getSnapshot() };
+  }
+
+  async reportInstagramPublishResult(input: {
+    chainId: string;
+    ok: boolean;
+    publishedUrl?: string | null;
+    detail?: string;
+  }) {
+    const org = this.readOrgState();
+    const chain = org.chains.find((c) => c.id === input.chainId);
+    if (!chain) return { ok: false, error: 'Entrega não encontrada.' };
+    const now = Date.now();
+    chain.publishStatus = input.ok ? 'publicado' : 'erro';
+    chain.publishedUrl = input.publishedUrl || null;
+    chain.publishDetail = String(input.detail || (input.ok ? 'Publicado no Instagram via OpenBot.' : 'Erro ao publicar.')).slice(0, 320);
+    chain.updatedAt = now;
+    if (input.ok) {
+      if (!org.instagram) org.instagram = defaultInstagramConfig();
+      org.instagram.publishedCount = (org.instagram.publishedCount || 0) + 1;
+      org.instagram.lastTestAt = now;
+      org.instagram.lastTestStatus = 'conectado';
+      org.instagram.lastTestDetail = input.publishedUrl
+        ? `Última publicação confirmada no Instagram: ${input.publishedUrl}`
+        : `Última publicação confirmada via OpenBot (${chain.publishTarget || 'feed'}).`;
+    }
+    this.persistOrgState();
+    await this.broadcastSnapshot();
+    return { ok: true, chain };
   }
 
   // Reunião do Conselho Supremo: Boss + CTOs debatem o Plano Master no núcleo central e disparam cadeias nas mini-colmeias!
@@ -5525,8 +5672,22 @@ export class HiveHub extends DurableObject<Env> {
             responseText,
             decision: data.decision === 'aprovar' || data.decision === 'reprovar' ? data.decision : undefined,
             deliveryId: typeof data.deliveryId === 'string' ? data.deliveryId : null,
+            mediaPreviews: Array.isArray(data.mediaPreviews) ? (data.mediaPreviews as ChainMediaPreview[]) : undefined,
           });
           ws.send(JSON.stringify({ type: 'bridge_chain_result_ok', ...res }));
+        }
+        return;
+      }
+      if (data.type === 'bridge_instagram_publish_result' && (tags.includes('bridge:local') || tags.includes('bridge:vps'))) {
+        const chainId = String(data.chainId || '');
+        if (chainId) {
+          const res = await this.reportInstagramPublishResult({
+            chainId,
+            ok: data.ok !== false,
+            publishedUrl: typeof data.publishedUrl === 'string' ? data.publishedUrl : null,
+            detail: typeof data.detail === 'string' ? data.detail : '',
+          });
+          ws.send(JSON.stringify({ type: 'bridge_instagram_publish_result_ok', ...res }));
         }
         return;
       }

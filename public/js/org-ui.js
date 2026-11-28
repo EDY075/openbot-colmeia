@@ -651,31 +651,178 @@ export function createOrgController(ctx) {
     const finals = (org.chains || []).filter((c) => c.stage === 'aprovado_final');
     if (!finals.length) {
       host.innerHTML = `<div class="card" style="font-size:12px; color:var(--muted); line-height:1.5;">
-        Nenhuma entrega final liberada ainda. Aqui entram <strong>somente resultados que passaram por Especialista → PR/Líder → CTO → Boss Supremo</strong>.
+        Nenhuma entrega final liberada ainda. Aqui entram <strong>somente resultados que passaram por Especialista → PR/Líder → CTO → Boss Supremo</strong> — já com prévia visual e publicação direta no Instagram.
       </div>`;
       return;
     }
 
+    const pubBadgeMap = {
+      nao_publicado: { cls: '', label: 'Aguardando seu OK' },
+      enfileirado_openbot: { cls: 'warn', label: 'Publicando via OpenBot…' },
+      publicado: { cls: 'ok', label: '✓ Publicado no Instagram' },
+      erro: { cls: 'err', label: 'Falha ao publicar' },
+    };
+
     host.innerHTML = finals
-      .map(
-        (c) => `
+      .map((c) => {
+        const previews = Array.isArray(c.mediaPreviews) ? c.mediaPreviews : [];
+        const isIgLike = c.hiveId === 'instagram' || c.hiveId === 'social' || /instagram|reels|stories|carrossel|destaque/i.test(`${c.title} ${c.hiveName}`);
+        const pubStatus = c.publishStatus || 'nao_publicado';
+        const pb = pubBadgeMap[pubStatus] || pubBadgeMap.nao_publicado;
+        const defaultTarget = c.publishTarget || (previews.length > 1 ? 'carousel' : /reels/i.test(c.title) ? 'reels' : /stor/i.test(c.title) ? 'stories' : /destaque/i.test(c.title) ? 'highlight' : 'feed');
+
+        const galleryHtml = previews.length
+          ? `
+          <div class="ig-preview-box" data-ig-gallery="${esc(c.id)}" data-idx="0">
+            <div class="ig-preview-head">
+              <span>Prévia Visual (${previews.length} mídia${previews.length > 1 ? 's' : ''})</span>
+              <span class="ig-preview-counter">1 / ${previews.length}</span>
+            </div>
+            <div class="ig-preview-stage">
+              ${previews.length > 1 ? `<button type="button" class="btn sm ig-nav-prev" aria-label="Slide anterior">‹</button>` : ''}
+              <img class="ig-preview-img" src="${esc(previews[0].dataUrl)}" alt="${esc(previews[0].name || 'Prévia')}" data-lightbox-title="${esc(c.title)} · ${esc(previews[0].name || 'Slide 1')}">
+              ${previews.length > 1 ? `<button type="button" class="btn sm ig-nav-next" aria-label="Próximo slide">›</button>` : ''}
+            </div>
+            <div class="ig-preview-caption-file">${esc(previews[0].name || '')}${previews[0].isVideo ? ' · Vídeo (capa)' : ''} · clique na imagem para ampliar</div>
+          </div>`
+          : '';
+
+        const publishPanelHtml = isIgLike
+          ? `
+          <div class="ig-publish-bar">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; margin-bottom:6px;">
+              <strong style="font-size:11.5px; color:#f472b6;">Publicação Direta no Instagram (OpenBot conectado)</strong>
+              <span class="badge ${pb.cls}">${esc(pb.label)}</span>
+            </div>
+            <div class="ig-publish-controls">
+              <select class="ig-target-select" data-ig-target="${esc(c.id)}" aria-label="Formato de publicação">
+                <option value="feed" ${defaultTarget === 'feed' ? 'selected' : ''}>Feed (Post 4:5)</option>
+                <option value="carousel" ${defaultTarget === 'carousel' ? 'selected' : ''}>Carrossel no Feed (4:5)</option>
+                <option value="stories" ${defaultTarget === 'stories' ? 'selected' : ''}>Stories (9:16)</option>
+                <option value="reels" ${defaultTarget === 'reels' ? 'selected' : ''}>Reels (Vídeo 9:16)</option>
+                <option value="highlight" ${defaultTarget === 'highlight' ? 'selected' : ''}>Destaque no perfil</option>
+              </select>
+              <input type="text" class="ig-highlight-input ${defaultTarget === 'highlight' ? '' : 'hidden'}" data-ig-highlight="${esc(c.id)}" value="${esc(c.highlightTitle || '')}" placeholder="Nome do Destaque (ex.: Projetos)">
+            </div>
+            ${c.publishDetail ? `<div style="font-size:10.5px; color:var(--muted); margin-top:5px;">${esc(c.publishDetail)}${c.publishedUrl ? ` · <a href="${esc(c.publishedUrl)}" target="_blank" rel="noopener" style="color:var(--cyan);">Abrir post</a>` : ''}</div>` : ''}
+            <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">
+              <button type="button" class="btn primary sm" data-ig-publish="${esc(c.id)}" ${pubStatus === 'enfileirado_openbot' ? 'disabled' : ''}>
+                ${pubStatus === 'publicado' ? 'Publicar em outro formato' : '✓ Aprovar & Publicar agora'}
+              </button>
+              <button type="button" class="btn sm danger" data-revise-final="${esc(c.id)}">✎ Pedir ajuste</button>
+            </div>
+          </div>`
+          : '';
+
+        return `
         <article class="card final-delivery-card">
           <div class="task-head">
             <strong>${esc(c.title)}</strong>
-            <span class="badge ok">${c.ownerConfirmed ? '✓ Recebido' : 'Pronto p/ você'}</span>
+            <span class="badge ok">${c.ownerConfirmed ? '✓ Aprovado por você' : 'Pronto p/ sua revisão'}</span>
           </div>
           <div style="font-size:11px; color:var(--muted); margin-bottom:6px;">
             ${esc(c.hiveName)} · Modelo: <strong>${esc(c.finopsPlan?.model || '')}</strong> (${esc(c.finopsPlan?.effortLabelPt || '')}) · Retrabalhos: ${c.reworkCount} · Aprovado por ${esc(nomeCurtoMapa(c.squadLeadName))} → ${esc(nomeCurtoMapa(c.ctoName))} → ${esc(nomeCurtoMapa(c.bossName))}
           </div>
+          ${galleryHtml}
           <div class="final-delivery-body">${renderRichText(c.deliverableText || c.prompt)}</div>
+          ${publishPanelHtml}
           <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">
-            <button type="button" class="btn sm" data-copy-final="${esc(c.id)}">Copiar</button>
+            <button type="button" class="btn sm" data-copy-final="${esc(c.id)}">Copiar legenda</button>
             <button type="button" class="btn sm cyan" data-dl-final="${esc(c.id)}">Baixar .md</button>
-            ${!c.ownerConfirmed ? `<button type="button" class="btn primary sm" data-confirm-final="${esc(c.id)}">Confirmar recebimento</button>` : ''}
+            ${!c.ownerConfirmed ? `<button type="button" class="btn sm" data-confirm-final="${esc(c.id)}">Confirmar recebimento</button>` : ''}
+            ${!isIgLike ? `<button type="button" class="btn sm danger" data-revise-final="${esc(c.id)}">✎ Pedir ajuste</button>` : ''}
           </div>
-        </article>`
-      )
+        </article>`;
+      })
       .join('');
+
+    // Navegação de carrossel + Lightbox nas prévias visuais
+    host.querySelectorAll('[data-ig-gallery]').forEach((box) => {
+      const id = box.dataset.igGallery;
+      const c = finals.find((x) => x.id === id);
+      const previews = Array.isArray(c?.mediaPreviews) ? c.mediaPreviews : [];
+      if (!previews.length) return;
+      const img = box.querySelector('.ig-preview-img');
+      const counter = box.querySelector('.ig-preview-counter');
+      const cap = box.querySelector('.ig-preview-caption-file');
+      const showSlide = (nextIdx) => {
+        const idx = ((nextIdx % previews.length) + previews.length) % previews.length;
+        box.dataset.idx = String(idx);
+        const item = previews[idx];
+        img.src = item.dataUrl;
+        img.alt = item.name || `Slide ${idx + 1}`;
+        img.dataset.lightboxTitle = `${c.title} · ${item.name || `Slide ${idx + 1}`}`;
+        if (counter) counter.textContent = `${idx + 1} / ${previews.length}`;
+        if (cap) cap.textContent = `${item.name || ''}${item.isVideo ? ' · Vídeo (capa)' : ''} · clique na imagem para ampliar`;
+      };
+      box.querySelector('.ig-nav-prev')?.addEventListener('click', () => showSlide(Number(box.dataset.idx || 0) - 1));
+      box.querySelector('.ig-nav-next')?.addEventListener('click', () => showSlide(Number(box.dataset.idx || 0) + 1));
+      img?.addEventListener('click', () => {
+        window.__openColmeiaLightbox?.(img.src, img.dataset.lightboxTitle || c.title);
+      });
+    });
+
+    // Alterna campo de nome do Destaque
+    host.querySelectorAll('[data-ig-target]').forEach((sel) => {
+      sel.addEventListener('change', () => {
+        const id = sel.dataset.igTarget;
+        const inp = host.querySelector(`[data-ig-highlight="${CSS.escape(id)}"]`);
+        inp?.classList.toggle('hidden', sel.value !== 'highlight');
+      });
+    });
+
+    // Aprovar & Publicar diretamente no Instagram conectado no OpenBot
+    host.querySelectorAll('[data-ig-publish]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.igPublish;
+        const sel = host.querySelector(`[data-ig-target="${CSS.escape(id)}"]`);
+        const hi = host.querySelector(`[data-ig-highlight="${CSS.escape(id)}"]`);
+        const publishTarget = sel?.value || 'feed';
+        const highlightTitle = hi?.value?.trim() || '';
+        btn.disabled = true;
+        btn.textContent = 'Enviando ao OpenBot…';
+        try {
+          const res = await api('/api/org/instagram/publish', {
+            method: 'POST',
+            body: JSON.stringify({
+              chainId: id,
+              publishTarget,
+              highlightTitle,
+              autoConfirmOwner: true,
+            }),
+          });
+          if (res.snapshot) applySnapshot(res.snapshot);
+          renderDeliveriesModal();
+          showToast(`Aprovado! Ordem de publicação (${publishTarget.toUpperCase()}) enviada ao seu OpenBot.`, 4500);
+        } catch (err) {
+          showToast(err.message, 4500);
+          btn.disabled = false;
+          btn.textContent = '✓ Aprovar & Publicar agora';
+        }
+      });
+    });
+
+    // Pedir ajuste direto da prévia visual -> devolve ao Editor & QA automaticamente!
+    host.querySelectorAll('[data-revise-final]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.reviseFinal;
+        const note = window.prompt('O que você quer ajustar nesta peça/prévia? (ex.: aumentar a fonte do título, trocar a foto do slide 2, encurtar a legenda)');
+        if (!note || !note.trim()) return;
+        btn.disabled = true;
+        try {
+          const res = await api(`/api/org/chains/${encodeURIComponent(id)}/request-revision`, {
+            method: 'POST',
+            body: JSON.stringify({ note: note.trim() }),
+          });
+          if (res.snapshot) applySnapshot(res.snapshot);
+          renderDeliveriesModal();
+          showToast('Ajuste enviado ao Editor & QA! Assim que a nova prévia ficar pronta você será avisado.', 4500);
+        } catch (err) {
+          showToast(err.message);
+          btn.disabled = false;
+        }
+      });
+    });
 
     host.querySelectorAll('[data-copy-final]').forEach((btn) => {
       btn.addEventListener('click', () => {
