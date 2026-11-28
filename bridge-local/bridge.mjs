@@ -144,6 +144,16 @@ function syncOrgHiveLocally(payload) {
     syncedAt: record.syncedAt,
   };
   fs.writeFileSync(indexPath, JSON.stringify(index, null, 2), 'utf8');
+
+  // Regra permanente de Orquestração Paralela salva no OpenBot local
+  const rulesPath = path.join(ORG_SYNC_DIR, 'ORCHESTRATION-RULES.md');
+  const orchRules =
+    `# Regras Permanentes de Orquestração — Colmeia Office\n\n` +
+    `1. **Júnior = Exclusivamente Orquestrador Master e Aprovador Final**: o Júnior recebe a task do Ed e DELEGA imediatamente; ele nunca executa a demanda operacional sozinho.\n` +
+    `2. **Delegação Paralela Total**: todos os agentes específicos da mini-colmeia responsável pela task (ex.: todos os 5 agentes do Instagram Studio) devem trabalhar AO MESMO TEMPO em suas especialidades — sem limitar a 2 ou 3 por vez.\n` +
+    `3. **Parada Limpa Imediata**: assim que cada agente concluir a sua parte específica, ele para imediatamente de trabalhar.\n` +
+    `4. **Prévias Visuais**: sempre salvar artes/slides/vídeos localmente e informar os caminhos absolutos na resposta para gerar prévia visual na Colmeia Office.\n`;
+  fs.writeFileSync(rulesPath, orchRules, 'utf8');
   return { localPath: hiveFile, membersCount: record.members.length };
 }
 
@@ -959,9 +969,40 @@ async function handleCommands(commands) {
         const rawTarget = p.executorId || p.toAgentId || p.correctorId || p.orchestratorId || p.agentId;
         const promptBase = String(p.prompt || p.summary || p.note || '').trim();
         const idemKey = String(p.idempotencyKey || cmd.idempotencyKey || cmd.id);
+
+        // Regra permanente: quando parallelAllMembers=true, dispara EM PARALELO todos os agentes nativos da frente (além da coordenação do Júnior)!
+        if (cmd.kind === 'dispatch_task' && p.parallelAllMembers && Array.isArray(p.squadMembers) && p.squadMembers.length > 0) {
+          const nativesById = new Map((lastNativeAgentsSnapshot || []).map((a) => [a.id, a]));
+          const parallelNativeMembers = p.squadMembers.filter((m) => {
+            const nat = nativesById.get(m.externalId || m.id);
+            return nat && nat.localScriptsAuthorized && nat.id !== rawTarget;
+          });
+          if (parallelNativeMembers.length > 0) {
+            console.log(
+              `[bridge-local] Disparo PARALELO simultâneo para ${parallelNativeMembers.length} agente(s) nativos de ${p.hiveName || p.hiveId}`
+            );
+            await Promise.all(
+              parallelNativeMembers.map((m, idx) => {
+                const natId = m.externalId || m.id;
+                const rolePrompt =
+                  `[DELEGAÇÃO PARALELA DO JÚNIOR · ${p.hiveName || 'Colmeia'}]\n` +
+                  `Cargo: ${m.name} (${m.role})\n` +
+                  `Regra: execute APENAS a sua especialidade nesta demanda em paralelo com o resto da equipe e PARE imediatamente ao concluir.\n\n` +
+                  `Demanda do Ed:\n${String(p.cleanPrompt || promptBase)}`;
+                return runOpenBotCli(['run', natId, '-', '--id', `${idemKey}-par-${idx}`, '--json'], rolePrompt, 30_000).catch(() => null);
+              })
+            );
+          }
+        }
+
         if (rawTarget && rawTarget !== 'ALL' && promptBase) {
           const resolved = resolveOpenBotExecutionTarget(rawTarget, p);
-          const finalPrompt = resolved.viaPersona ? `${resolved.personaPrefix}${promptBase}` : promptBase;
+          const juniorRulePrefix =
+            p.juniorDelegateOnly && /j[uú]nior/i.test(resolved.nativeAgentName || '')
+              ? `[REGRA FIXA DO ED · JÚNIOR = APENAS ORQUESTRADOR MASTER E APROVADOR]\n` +
+                `Você NÃO deve executar esta tarefa sozinho. Delegue IMEDIATAMENTE em paralelo para TODOS os agentes específicos da frente (${(p.squadMembers || []).map((m) => m.name).join(', ') || 'equipe completa'}) usando subagentes/delegação simultânea (nunca apenas 2 ou 3 por vez). Cada agente executa sua parte e PARA imediatamente ao terminar. Depois consolide as prévias e caminhos dos arquivos gerados para aprovação do Ed.\n---\n`
+              : '';
+          const finalPrompt = `${juniorRulePrefix}${resolved.viaPersona ? resolved.personaPrefix : ''}${promptBase}`;
           console.log(
             `[bridge-local] Enviando via openbot-cli -> ${resolved.nativeAgentName}${resolved.viaPersona ? ` (persona: ${p.agentName || rawTarget})` : ''} (${cmd.kind})`
           );

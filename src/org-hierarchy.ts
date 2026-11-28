@@ -327,7 +327,7 @@ export const RANK_LABELS_PT: Record<OrgRank, string> = {
   specialist: 'Especialista',
 };
 
-export const CURRENT_ANCHOR_VERSION = 5;
+export const CURRENT_ANCHOR_VERSION = 6;
 
 export const DEFAULT_HIVES: MiniHive[] = [
   {
@@ -340,10 +340,12 @@ export const DEFAULT_HIVES: MiniHive[] = [
     anchor: [0, 0],
     leaderAgentId: null,
     parentHiveId: null,
-    mission: 'Núcleo supremo isolado no centro: o Boss Master conecta todos os Gerentes/CTOs do Conselho, aprova o Plano Master e só entrega ao Dono o resultado final pronto.',
+    mission: 'Núcleo supremo isolado no centro: o Júnior atua EXCLUSIVAMENTE como Orquestrador Master e Aprovador Final — recebe a demanda do Ed, delega imediatamente em paralelo para TODOS os agentes específicos da frente e só aprova o resultado final.',
     rules: [
-      'Apenas o Boss Master ocupa o núcleo central; somente Gerentes/CTOs com subordinados integram o Conselho.',
-      'Nenhuma entrega vai para o Dono sem passar por Squad → CTO → Boss Master.',
+      'Júnior é estritamente Orquestrador Master e Aprovador Final — nunca executa tarefas operacionais sozinho no lugar da equipe.',
+      'Ao receber uma demanda, delegar imediatamente em paralelo para TODOS os agentes específicos da mini-colmeia (ex.: todos os 5 do Instagram Studio ao mesmo tempo, sem limitar a 2 ou 3 por vez).',
+      'Assim que cada agente terminar a sua parte específica, ele para imediatamente de trabalhar (volta para concluído/repouso).',
+      'Nenhuma entrega vai para o Dono sem passar por Squad → CTO → Aprovação Final do Júnior.',
     ],
     createdAt: 1,
   },
@@ -875,14 +877,17 @@ function defaultRulesForRank(rank: OrgRank, hiveName: string): { rules: string[]
   if (rank === 'boss') {
     return {
       rules: [
-        'Coordenar os CTOs no Conselho Supremo e consolidar o Plano Master.',
-        'Só entregar o resultado final ao Dono após aprovação da Squad e do CTO.',
+        'Atuar EXCLUSIVAMENTE como Orquestrador Master e Aprovador Final — nunca executar tarefas operacionais sozinho.',
+        'Ao receber qualquer tarefa do Ed, delegar imediatamente em paralelo para TODOS os agentes específicos da mini-colmeia responsável (sem limitar a 2 ou 3 por vez).',
+        'Garantir que cada agente trabalhe focado na sua especialidade e pare imediatamente assim que terminar sua entrega.',
+        'Só liberar o resultado final ao Dono após aprovação da Squad, do Diretor/CTO e validação final do Júnior.',
       ],
       commands: [
-        { label: 'Reunião do Conselho', prompt: 'Reúna os CTOs relevantes, feche o Plano Master e distribua para as mini-colmeias.' },
+        { label: 'Delegar em paralelo', prompt: 'Delegue imediatamente esta demanda em paralelo para TODOS os agentes específicos da mini-colmeia responsável, sem executar sozinho, encerrando cada agente assim que concluir.' },
+        { label: 'Reunião do Conselho', prompt: 'Reúna os CTOs relevantes, feche o Plano Master e distribua em paralelo para as mini-colmeias.' },
         { label: 'Resumo executivo', prompt: 'Mostre apenas o que já está 100% aprovado e o que aguarda decisão crítica.' },
       ],
-      approvalGate: 'Todas as mini-colmeias envolvidas aprovadas pelos respectivos CTOs.',
+      approvalGate: 'Todos os agentes específicos da frente concluíram e pararam; Squad e CTO aprovaram.',
     };
   }
   if (rank === 'finops') {
@@ -946,9 +951,19 @@ export function reconcileOrgWithAgents(org: OrgState, agents: AgentLite[]): OrgS
           h.name = def.name;
           h.shortName = def.shortName;
           h.mission = def.mission;
+          h.rules = [...def.rules];
         }
       } else if (h.id === 'instagram') {
         h.anchor = [6, -5];
+      }
+    }
+    // Atualiza também as regras do perfil do Boss Master (Júnior) para fixar delegação paralela obrigatória
+    for (const ag of agents) {
+      const p = org.profiles[ag.id];
+      if (p && (p.rank === 'boss' || ag.isOrchestrator)) {
+        const bossDef = defaultRulesForRank('boss', 'Boss Master');
+        p.rules = [...bossDef.rules];
+        p.approvalGate = bossDef.approvalGate;
       }
     }
     if (!org.hives.some((h) => h.id === 'finops')) {
@@ -1294,7 +1309,8 @@ export function parseAutonomousReviewVerdict(
 export function buildAutonomousStagePrompt(
   chain: ApprovalChainItem,
   hive: MiniHive | undefined,
-  profile: AgentOrgProfile | undefined
+  profile: AgentOrgProfile | undefined,
+  squadMembers?: Array<{ name: string; role: string; rank: OrgRank }>
 ): string {
   const rulesBlock = profile?.rules?.length ? `\nRegras do seu cargo:\n- ${profile.rules.join('\n- ')}` : '';
   const gateBlock = profile?.approvalGate ? `\nCritério de aprovação: ${profile.approvalGate}` : '';
@@ -1302,16 +1318,27 @@ export function buildAutonomousStagePrompt(
     chain.reworkCount > 0 && chain.history.length
       ? `\nRetrabalho #${chain.reworkCount} — último parecer:\n${chain.history[chain.history.length - 1].note}`
       : '';
+  const squadBlock =
+    Array.isArray(squadMembers) && squadMembers.length > 0
+      ? `\nEquipe completa desta mini-colmeia (${squadMembers.length} agentes — TODOS devem trabalhar em paralelo na sua especialidade e parar imediatamente ao terminar):\n` +
+        squadMembers.map((m, idx) => `${idx + 1}. ${m.name} (${m.rank}) — ${m.role}`).join('\n')
+      : '';
 
   if (chain.stage === 'execucao') {
-    return `[Colmeia Office · Cadeia Autônoma ${chain.id} · Etapa: EXECUÇÃO]
-Mini-Colmeia: ${hive?.name || chain.hiveName}
-Modelo FinOps sugerido: ${chain.finopsPlan.model} (${chain.finopsPlan.effortLabelPt})${rulesBlock}${gateBlock}${reworkBlock}
+    return `[Colmeia Office · Cadeia Autônoma ${chain.id} · Etapa: ORQUESTRAÇÃO PARALELA + EXECUÇÃO]
+REGRA OBRIGATÓRIA DO BOSS MASTER (JÚNIOR):
+- O Júnior atua APENAS como Orquestrador Master e Aprovador Final. NÃO execute a tarefa sozinho.
+- Delegue IMEDIATAMENTE em paralelo para TODOS os ${squadMembers?.length || 'agentes'} da mini-colmeia abaixo (nunca apenas 2 ou 3 por vez).
+- Assim que cada agente terminar a sua parte específica, ele deve parar imediatamente de trabalhar.
+- Para prévias visuais na Colmeia Office, salve todos os arquivos gerados (imagens/slides/vídeos) localmente e liste os caminhos absolutos na resposta.
 
-Demanda:
+Mini-Colmeia: ${hive?.name || chain.hiveName}
+Modelo FinOps sugerido: ${chain.finopsPlan.model} (${chain.finopsPlan.effortLabelPt})${squadBlock}${rulesBlock}${gateBlock}${reworkBlock}
+
+Demanda do Ed:
 ${chain.prompt}
 
-Entregue o resultado pronto e objetivo para revisão do Squad/PR.`;
+Consolide o resultado produzido pelos agentes da frente e entregue pronto para revisão do QA/Squad.`;
   }
 
   const roleTitle =

@@ -3451,9 +3451,62 @@ export class HiveHub extends DurableObject<Env> {
     return ev;
   }
 
+  // Atualiza estado visual em tempo real dos agentes gerenciados pela Colmeia (ex.: todos os 5 do Instagram trabalhando em paralelo e parando assim que terminam!)
+  private syncSquadVisualStatusForChain(chain: ApprovalChainItem, org: OrgState, allAgents: StoredAgent[]) {
+    const members = allAgents.filter((a) => org.profiles[a.id]?.hiveId === chain.hiveId);
+    const now = Date.now();
+    const setManaged = (ag: StoredAgent, status: AgentStatus, task: string) => {
+      const isColmeiaManaged = ag.externalId === ag.id && /Colmeia Office/i.test(ag.activitySource || '');
+      if (!isColmeiaManaged) return;
+      const cur = this.liveAgents.get(ag.id) || { ...ag };
+      this.liveAgents.set(ag.id, { ...cur, online: true, status, task, updatedAt: now, lastSeenAt: now });
+    };
+
+    for (const m of members) {
+      const rank = org.profiles[m.id]?.rank || 'specialist';
+      if (chain.stage === 'execucao') {
+        // TODOS os agentes específicos da mini-colmeia trabalham simultaneamente em paralelo na sua especialidade!
+        setManaged(m, 'trabalhando', `[Em paralelo · ${chain.title.slice(0, 38)}] ${m.role.slice(0, 60)}`);
+      } else if (chain.stage === 'revisao_squad') {
+        if (m.id === chain.squadLeadId || rank === 'lead') {
+          setManaged(m, 'corrigindo', `[QA Visual/Revisão] Conferindo: ${chain.title.slice(0, 48)}`);
+        } else {
+          // Terminou sua parte -> para imediatamente!
+          setManaged(m, 'respondeu', `Concluiu etapa e parou · ${chain.title.slice(0, 48)}`);
+        }
+      } else if (chain.stage === 'revisao_cto') {
+        if (m.id === chain.ctoId || rank === 'cto') {
+          setManaged(m, 'corrigindo', `[Aprovação Diretor] Validando: ${chain.title.slice(0, 48)}`);
+        } else {
+          setManaged(m, 'ocioso', `Etapa concluída (aguardando Diretor)`);
+        }
+      } else {
+        // revisao_boss ou aprovado_final -> toda a frente concluiu e parou imediatamente!
+        setManaged(
+          m,
+          chain.stage === 'aprovado_final' ? 'ocioso' : 'respondeu',
+          chain.stage === 'aprovado_final' ? 'Entrega aprovada — em repouso' : 'Concluído · aguardando aprovação final do Júnior'
+        );
+      }
+    }
+  }
+
   private dispatchAutonomousChainStep(chain: ApprovalChainItem, org: OrgState, allAgents: StoredAgent[]): boolean {
+    this.syncSquadVisualStatusForChain(chain, org, allAgents);
     if (chain.stage === 'aprovado_final') return false;
     const hive = org.hives.find((h) => h.id === chain.hiveId);
+    const squadMembers = allAgents
+      .filter((a) => org.profiles[a.id]?.hiveId === chain.hiveId)
+      .map((a) => ({
+        id: a.id,
+        externalId: a.externalId || a.id,
+        name: a.name,
+        role: a.role,
+        rank: org.profiles[a.id]?.rank || 'specialist',
+        localScriptsAuthorized: Boolean(a.localScriptsAuthorized),
+        rules: org.profiles[a.id]?.rules || [],
+      }));
+
     const desiredId =
       chain.stage === 'execucao'
         ? chain.executorId
@@ -3464,11 +3517,19 @@ export class HiveHub extends DurableObject<Env> {
             : chain.bossId;
     const desired = desiredId ? allAgents.find((a) => a.id === desiredId) : null;
     const boss = chain.bossId ? allAgents.find((a) => a.id === chain.bossId) : allAgents.find((a) => a.isOrchestrator);
-    const execTarget = desired?.localScriptsAuthorized ? desired : boss?.localScriptsAuthorized ? boss : null;
+    // Na etapa de execução, o Júnior atua como Orquestrador Master delegando em paralelo para TODOS os membros da frente
+    const execTarget =
+      chain.stage === 'execucao' && boss?.localScriptsAuthorized
+        ? boss
+        : desired?.localScriptsAuthorized
+          ? desired
+          : boss?.localScriptsAuthorized
+            ? boss
+            : null;
     if (!execTarget || this.isSourceReadOnly(execTarget.source)) return false;
 
     const profile = org.profiles[desired?.id || execTarget.id];
-    const promptExec = buildAutonomousStagePrompt(chain, hive, profile);
+    const promptExec = buildAutonomousStagePrompt(chain, hive, profile, squadMembers);
     const now = Date.now();
     chain.activeStageAgentId = execTarget.id;
 
@@ -3492,6 +3553,11 @@ export class HiveHub extends DurableObject<Env> {
         chainId: chain.id,
         chainStage: chain.stage,
         autonomous: Boolean(chain.autonomous),
+        juniorDelegateOnly: true,
+        parallelAllMembers: chain.stage === 'execucao',
+        hiveId: chain.hiveId,
+        hiveName: hive?.name || chain.hiveName,
+        squadMembers,
         agentId: execTarget.externalId || execTarget.id,
         executorId: execTarget.externalId || execTarget.id,
         agentName: execTarget.name,
@@ -3615,12 +3681,20 @@ export class HiveHub extends DurableObject<Env> {
 
     org.chains = [item, ...org.chains].slice(0, 60);
 
-    // Dispara feixes visuais da descida hierárquica (Boss -> FinOps -> CTO -> Executor)
+    // Dispara feixes visuais paralelos: Júnior (Orquestrador Master) -> FinOps -> TODOS os agentes específicos da mini-colmeia ao mesmo tempo!
     const events: AgentCommEvent[] = [];
     const e1 = this.pushManualOrgComm(boss, finopsAg, 'consulta', `[FinOps] Definir modelo ideal para "${title}"`);
-    const e2 = this.pushManualOrgComm(boss, cto, 'delegacao', `[${hive.shortName}] Nova demanda (${finopsPlan.model} · ${finopsPlan.effortLabelPt}): ${title}`);
-    const e3 = this.pushManualOrgComm(cto, executor, 'delegacao', `[Execução] ${cleanPrompt.slice(0, 160)}`);
-    for (const e of [e1, e2, e3]) if (e) events.push(e);
+    if (e1) events.push(e1);
+    for (const member of members) {
+      const evMember = this.pushManualOrgComm(
+        boss,
+        member,
+        'delegacao',
+        `[Delegação Paralela · ${hive.shortName}] ${member.name}: ${cleanPrompt.slice(0, 120)}`
+      );
+      if (evMember) events.push(evMember);
+    }
+    this.syncSquadVisualStatusForChain(item, org, allAgents);
 
     if (events.length) {
       this.broadcastUi({ type: 'comm_burst', events });
@@ -3662,6 +3736,7 @@ export class HiveHub extends DurableObject<Env> {
       };
     }
     org.chains[idx] = updated;
+    this.syncSquadVisualStatusForChain(updated, org, allAgents);
     if (updated.autonomous && updated.stage !== 'aprovado_final') {
       this.dispatchAutonomousChainStep(updated, org, allAgents);
     }
@@ -3757,6 +3832,7 @@ export class HiveHub extends DurableObject<Env> {
     }
 
     org.chains[idx] = updated;
+    this.syncSquadVisualStatusForChain(updated, org, allAgents);
     this.persistOrgState();
 
     const fromAg = allAgents.find((a) => a.id === beam.fromId);
