@@ -2914,6 +2914,7 @@ export class HiveHub extends DurableObject<Env> {
             links: Array.isArray(parsed.links) ? parsed.links : base.links,
             profiles: parsed.profiles && typeof parsed.profiles === 'object' ? parsed.profiles : {},
             finops: { ...defaultFinOpsPolicy(), ...(parsed.finops || {}) },
+            instagram: { ...defaultInstagramConfig(), ...(parsed.instagram || {}) },
             chains: Array.isArray(parsed.chains) ? parsed.chains : [],
           };
         } catch {
