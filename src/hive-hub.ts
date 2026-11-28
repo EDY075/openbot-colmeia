@@ -22,22 +22,26 @@ import {
 } from './router';
 import {
   applyChainReviewTransition,
+  buildAutonomousStagePrompt,
   createInitialOrgState,
   defaultFinOpsPolicy,
   ESSENTIAL_ORG_BLUEPRINTS,
   HIVE_TEMPLATES,
+  parseAutonomousReviewVerdict,
   pickNextCustomHiveAnchor,
   reconcileOrgWithAgents,
   recommendModelForChain,
   type AgentCommandShortcut,
   type AgentOrgProfile,
   type ApprovalChainItem,
+  type ApprovalStage,
   type FinOpsPolicy,
   type HiveLink,
   type MiniHive,
   type MiniHiveKind,
   type OrgRank,
   type OrgState,
+  type ProviderQuotaTelemetry,
 } from './org-hierarchy';
 
 export const MAX_HIVE_CELLS = 61; // Centro [0,0] + 4 anéis hexagonais (1 + 6 + 12 + 18 + 24)
@@ -315,7 +319,7 @@ export interface BridgeCommand {
   id: string;
   idempotencyKey: string;
   targetNode: 'local' | 'vps';
-  kind: 'dispatch_task' | 'agent_message' | 'set_effort' | 'set_orchestrator' | 'trigger_correction';
+  kind: 'dispatch_task' | 'agent_message' | 'set_effort' | 'set_orchestrator' | 'trigger_correction' | 'sync_org_hive';
   payload: Record<string, unknown>;
   status: 'pendente' | 'entregue' | 'executado' | 'erro';
   createdAt: number;
@@ -3053,9 +3057,83 @@ export class HiveHub extends DurableObject<Env> {
     }
 
     reconcileOrgWithAgents(org, this.readAllAgents().filter((a) => a.originKind === 'real' && !a.archived));
+    this.enqueueOrgHiveSync(hive, org);
     this.persistOrgState();
     await this.broadcastSnapshot();
     return { ok: true, hive, createdAgents, snapshot: await this.getSnapshot() };
+  }
+
+  private enqueueOrgHiveSync(hive: MiniHive, org: OrgState) {
+    const allAgents = this.readAllAgents().filter((a) => a.originKind === 'real' && !a.archived);
+    const members = allAgents
+      .filter((a) => org.profiles[a.id]?.hiveId === hive.id)
+      .map((a) => {
+        const p = org.profiles[a.id];
+        const boss = p?.reportsTo ? allAgents.find((x) => x.id === p.reportsTo) : null;
+        return {
+          id: a.id,
+          externalId: a.externalId || a.id,
+          name: a.name,
+          role: a.role,
+          provider: a.provider,
+          model: a.model,
+          effort: a.effort,
+          rank: p?.rank || 'specialist',
+          reportsToId: p?.reportsTo || null,
+          reportsToName: boss?.name || null,
+          approvalGate: p?.approvalGate || '',
+          rules: p?.rules || [],
+          commands: p?.commands || [],
+        };
+      });
+    const links = org.links.filter((l) => l.fromHiveId === hive.id || l.toHiveId === hive.id);
+    hive.openbotSync = {
+      status: 'pendente',
+      syncedAt: hive.openbotSync?.syncedAt || null,
+      localPath: hive.openbotSync?.localPath || null,
+      detail: 'Enviado para sincronização bidirecional no Bridge Local.',
+    };
+    this.enqueueBridgeCommand('local', 'sync_org_hive', generateId('orgsync'), {
+      hive: {
+        id: hive.id,
+        name: hive.name,
+        shortName: hive.shortName,
+        kind: hive.kind,
+        accent: hive.accent,
+        mission: hive.mission,
+        rules: hive.rules,
+        leaderAgentId: hive.leaderAgentId,
+      },
+      members,
+      links,
+      finopsPolicy: org.finops,
+      syncedFromColmeiaAt: Date.now(),
+    });
+  }
+
+  async syncMiniHiveToOpenBot(hiveId: string) {
+    const org = this.readOrgState();
+    const hive = org.hives.find((h) => h.id === hiveId);
+    if (!hive) throw new Error('Mini-colmeia não encontrada.');
+    this.enqueueOrgHiveSync(hive, org);
+    this.persistOrgState();
+    await this.broadcastSnapshot();
+    return { ok: true, hive, snapshot: await this.getSnapshot() };
+  }
+
+  async ackOrgHiveSync(hiveId: string, ok: boolean, localPath: string | null, detail: string) {
+    const org = this.readOrgState();
+    const hive = org.hives.find((h) => h.id === hiveId);
+    if (!hive) return { ok: false, error: 'Mini-colmeia não encontrada.' };
+    hive.openbotSync = {
+      status: ok ? 'sincronizado' : 'erro',
+      syncedAt: ok ? Date.now() : hive.openbotSync?.syncedAt || null,
+      localPath: localPath || hive.openbotSync?.localPath || null,
+      detail: detail || (ok ? 'Sincronizado no diretório OpenBot local.' : 'Falha ao gravar sincronia local.'),
+    };
+    this.persistOrgState();
+    await this.broadcastSnapshot();
+    return { ok: true, hive };
   }
 
   async updateMiniHive(
@@ -3072,6 +3150,7 @@ export class HiveHub extends DurableObject<Env> {
     if (patch.leaderAgentId !== undefined) hive.leaderAgentId = patch.leaderAgentId || null;
     if (patch.mission !== undefined) hive.mission = String(patch.mission || '').trim();
     if (Array.isArray(patch.rules)) hive.rules = patch.rules.map((r) => String(r).trim()).filter(Boolean).slice(0, 12);
+    this.enqueueOrgHiveSync(hive, org);
     this.persistOrgState();
     await this.broadcastSnapshot();
     return { ok: true, hive, snapshot: await this.getSnapshot() };
@@ -3164,6 +3243,9 @@ export class HiveHub extends DurableObject<Env> {
       org.finops.directorAgentId = agentId;
     }
 
+    const memberHive = org.hives.find((h) => h.id === cur.hiveId);
+    if (memberHive) this.enqueueOrgHiveSync(memberHive, org);
+
     this.persistOrgState();
     await this.broadcastSnapshot();
     return { ok: true, profile: cur, snapshot: await this.getSnapshot() };
@@ -3208,12 +3290,72 @@ export class HiveHub extends DurableObject<Env> {
     return ev;
   }
 
+  private dispatchAutonomousChainStep(chain: ApprovalChainItem, org: OrgState, allAgents: StoredAgent[]): boolean {
+    if (chain.stage === 'aprovado_final') return false;
+    const hive = org.hives.find((h) => h.id === chain.hiveId);
+    const desiredId =
+      chain.stage === 'execucao'
+        ? chain.executorId
+        : chain.stage === 'revisao_squad'
+          ? chain.squadLeadId || chain.ctoId
+          : chain.stage === 'revisao_cto'
+            ? chain.ctoId || chain.bossId
+            : chain.bossId;
+    const desired = desiredId ? allAgents.find((a) => a.id === desiredId) : null;
+    const boss = chain.bossId ? allAgents.find((a) => a.id === chain.bossId) : allAgents.find((a) => a.isOrchestrator);
+    const execTarget = desired?.localScriptsAuthorized ? desired : boss?.localScriptsAuthorized ? boss : null;
+    if (!execTarget || this.isSourceReadOnly(execTarget.source)) return false;
+
+    const profile = org.profiles[desired?.id || execTarget.id];
+    const promptExec = buildAutonomousStagePrompt(chain, hive, profile);
+    const now = Date.now();
+    chain.activeStageAgentId = execTarget.id;
+
+    // Aplica o modelo/esforço recomendado pelo Diretor FinOps antes de rodar se necessário
+    if (chain.finopsPlan?.model) {
+      this.enqueueBridgeCommand(execTarget.source, 'set_effort', generateId('idem'), {
+        agentId: execTarget.externalId || execTarget.id,
+        provider: chain.finopsPlan.provider,
+        model: chain.finopsPlan.model,
+        effort: chain.finopsPlan.effort,
+      });
+    }
+
+    const cmd: BridgeCommand = {
+      id: generateId('cmd'),
+      idempotencyKey: generateId('idem'),
+      targetNode: execTarget.source,
+      kind: 'dispatch_task',
+      payload: {
+        taskId: chain.id,
+        chainId: chain.id,
+        chainStage: chain.stage,
+        autonomous: Boolean(chain.autonomous),
+        agentId: execTarget.externalId || execTarget.id,
+        executorId: execTarget.externalId || execTarget.id,
+        agentName: execTarget.name,
+        prompt: promptExec,
+        cleanPrompt: chain.prompt,
+        provider: chain.finopsPlan.provider,
+        model: chain.finopsPlan.model,
+        effort: chain.finopsPlan.effort,
+      },
+      status: 'pendente',
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.liveCommands.set(cmd.id, cmd);
+    this.pushCommandToBridge(cmd);
+    return true;
+  }
+
   async createApprovalChain(input: {
     title?: string;
     prompt: string;
     hiveId: string;
     executorId?: string;
     dispatchToOpenBot?: boolean;
+    autonomous?: boolean;
   }) {
     const cleanPrompt = String(input.prompt || '').trim();
     if (!cleanPrompt) throw new Error('Descreva a demanda para iniciar a cadeia de aprovação.');
@@ -3249,11 +3391,21 @@ export class HiveHub extends DurableObject<Env> {
       policy: org.finops,
       reworkCount: 0,
       stage: 'execucao',
+      telemetry: org.finopsTelemetry,
     });
+    if (finopsPlan.failoverApplied && finopsPlan.originalProvider) {
+      org.lastFailover = {
+        at: Date.now(),
+        fromProvider: finopsPlan.originalProvider,
+        toProvider: finopsPlan.provider,
+        reason: finopsPlan.rationale,
+      };
+    }
 
     const now = Date.now();
     const chainId = generateId('chain');
     const title = (input.title?.trim() || cleanPrompt.slice(0, 72)).trim();
+    const autonomous = input.autonomous !== false;
     const item: ApprovalChainItem = {
       id: chainId,
       title,
@@ -3263,6 +3415,9 @@ export class HiveHub extends DurableObject<Env> {
       originTaskId: null,
       stage: 'execucao',
       status: 'em_andamento',
+      autonomous,
+      maxAutoReworks: 3,
+      activeStageAgentId: executor?.id || null,
       executorId: executor?.id || null,
       executorName: executor?.name || 'Especialista',
       squadLeadId: squadLead?.id || null,
@@ -3290,7 +3445,7 @@ export class HiveHub extends DurableObject<Env> {
           actorId: boss?.id || null,
           actorName: boss?.name || 'Boss Supremo',
           action: 'criado',
-          note: `Boss → ${cto?.name || 'CTO'} (${hive.shortName}) → ${executor?.name || 'Especialista'}: ${title}`,
+          note: `Boss → ${cto?.name || 'CTO'} (${hive.shortName}) → ${executor?.name || 'Especialista'}${autonomous ? ' [Autônomo]' : ''}: ${title}`,
         },
       ],
       createdAt: now,
@@ -3298,7 +3453,6 @@ export class HiveHub extends DurableObject<Env> {
     };
 
     org.chains = [item, ...org.chains].slice(0, 60);
-    this.persistOrgState();
 
     // Dispara feixes visuais da descida hierárquica (Boss -> FinOps -> CTO -> Executor)
     const events: AgentCommEvent[] = [];
@@ -3311,34 +3465,12 @@ export class HiveHub extends DurableObject<Env> {
       this.broadcastUi({ type: 'comm_burst', events });
     }
 
-    // Se solicitado e houver agente real com Local scripts (executor ou Boss), despacha também execução real no OpenBot!
+    // Se solicitado e houver agente real com Local scripts (executor ou Boss), despacha execução real no OpenBot!
     if (input.dispatchToOpenBot !== false) {
-      const execTarget = executor?.localScriptsAuthorized ? executor : boss?.localScriptsAuthorized ? boss : null;
-      if (execTarget && !this.isSourceReadOnly(execTarget.source)) {
-        const promptExec = `[Cadeia ${hive.name} · Modelo sugerido: ${finopsPlan.model} (${finopsPlan.effortLabelPt})]\nCargo: ${executor?.name || execTarget.name}\nRevisor PR: ${squadLead?.name || 'QA'} → CTO: ${cto?.name || 'CTO'} → Boss: ${boss?.name || 'Boss'}\n\nDemanda:\n${cleanPrompt}`;
-        const cmd: BridgeCommand = {
-          id: generateId('cmd'),
-          idempotencyKey: generateId('idem'),
-          targetNode: execTarget.source,
-          kind: 'dispatch_task',
-          payload: {
-            taskId: chainId,
-            agentId: execTarget.externalId || execTarget.id,
-            agentName: execTarget.name,
-            prompt: promptExec,
-            cleanPrompt,
-            model: finopsPlan.model,
-            effort: finopsPlan.effort,
-          },
-          status: 'pendente',
-          createdAt: now,
-          updatedAt: now,
-        };
-        this.liveCommands.set(cmd.id, cmd);
-        this.pushCommandToBridge(cmd);
-      }
+      this.dispatchAutonomousChainStep(item, org, allAgents);
     }
 
+    this.persistOrgState();
     await this.broadcastSnapshot();
     return { ok: true, chain: item, events, snapshot: await this.getSnapshot() };
   }
@@ -3357,9 +3489,21 @@ export class HiveHub extends DurableObject<Env> {
       note,
       org.finops,
       hive?.kind || 'dev',
-      Date.now()
+      Date.now(),
+      org.finopsTelemetry
     );
+    if (updated.finopsPlan?.failoverApplied && updated.finopsPlan.originalProvider) {
+      org.lastFailover = {
+        at: Date.now(),
+        fromProvider: updated.finopsPlan.originalProvider,
+        toProvider: updated.finopsPlan.provider,
+        reason: updated.finopsPlan.rationale,
+      };
+    }
     org.chains[idx] = updated;
+    if (updated.autonomous && updated.stage !== 'aprovado_final') {
+      this.dispatchAutonomousChainStep(updated, org, allAgents);
+    }
     this.persistOrgState();
 
     const fromAg = allAgents.find((a) => a.id === beam.fromId);
@@ -3375,9 +3519,88 @@ export class HiveHub extends DurableObject<Env> {
     if (ev) {
       this.broadcastUi({ type: 'comm_burst', events: [ev] });
     }
+    if (updated.stage === 'aprovado_final') {
+      this.broadcastUi({ type: 'chain_final_delivered', chainId: updated.id, title: updated.title, hiveName: updated.hiveName });
+    }
 
     await this.broadcastSnapshot();
     return { ok: true, chain: updated, snapshot: await this.getSnapshot() };
+  }
+
+  // Retorno automático do Bridge Local quando um agente conclui seu turno na Cadeia Autônoma
+  async reportChainStageResult(input: {
+    chainId: string;
+    stage?: string;
+    agentId?: string;
+    responseText: string;
+    decision?: 'aprovar' | 'reprovar';
+    deliveryId?: string | null;
+  }) {
+    const allAgents = this.readAllAgents().filter((a) => a.originKind === 'real' && !a.archived);
+    const org = this.readOrgState(allAgents);
+    const idx = org.chains.findIndex((c) => c.id === input.chainId);
+    if (idx < 0) throw new Error('Cadeia de aprovação não encontrada.');
+
+    const current = org.chains[idx];
+    if (current.stage === 'aprovado_final') {
+      return { ok: true, alreadyFinal: true, chain: current };
+    }
+    if (input.stage && input.stage !== current.stage) {
+      return { ok: true, ignoredStaleStage: true, chain: current };
+    }
+
+    const parsed = parseAutonomousReviewVerdict(current.stage as ApprovalStage, input.responseText);
+    const decision: 'aprovar' | 'reprovar' = input.decision || parsed.decision;
+    const hive = org.hives.find((h) => h.id === current.hiveId);
+
+    const { updated, beam } = applyChainReviewTransition(
+      current,
+      decision,
+      parsed.note,
+      org.finops,
+      hive?.kind || 'dev',
+      Date.now(),
+      org.finopsTelemetry
+    );
+    if (parsed.deliverableText) {
+      updated.deliverableText = parsed.deliverableText;
+    }
+
+    const maxReworks = updated.maxAutoReworks || 3;
+    let dispatchedNext = false;
+    if (decision === 'reprovar' && updated.reworkCount >= maxReworks) {
+      updated.autonomous = false;
+      updated.history.push({
+        at: Date.now(),
+        stage: updated.stage,
+        actorId: updated.bossId,
+        actorName: updated.bossName,
+        action: 'reprovado',
+        note: `Limite de ${maxReworks} retrabalhos automáticos atingido. Pausado para decisão do Dono.`,
+      });
+    } else if (updated.autonomous !== false && updated.stage !== 'aprovado_final') {
+      dispatchedNext = this.dispatchAutonomousChainStep(updated, org, allAgents);
+    }
+
+    org.chains[idx] = updated;
+    this.persistOrgState();
+
+    const fromAg = allAgents.find((a) => a.id === beam.fromId);
+    const toAg = allAgents.find((a) => a.id === beam.toId);
+    const commKind = beam.kind === 'correcao' ? 'delegacao' : beam.kind === 'resposta' ? 'resposta' : 'consulta';
+    const ev = this.pushManualOrgComm(
+      fromAg,
+      toAg,
+      commKind,
+      `[Bridge Autônomo · ${decision === 'reprovar' ? 'Retrabalho' : updated.stage}] ${updated.title}`
+    );
+    if (ev) this.broadcastUi({ type: 'comm_burst', events: [ev] });
+    if (updated.stage === 'aprovado_final') {
+      this.broadcastUi({ type: 'chain_final_delivered', chainId: updated.id, title: updated.title, hiveName: updated.hiveName });
+    }
+
+    await this.broadcastSnapshot();
+    return { ok: true, chain: updated, decision, dispatchedNext };
   }
 
   async confirmChainOwnerDelivery(chainId: string) {
@@ -3932,6 +4155,7 @@ export class HiveHub extends DurableObject<Env> {
         confirmedByOpenBot?: boolean;
         createdAt: number;
       }>;
+      finopsTelemetry?: Partial<Record<ProviderKind, ProviderQuotaTelemetry>>;
     }
   ) {
     const now = Date.now();
@@ -4262,6 +4486,13 @@ export class HiveHub extends DurableObject<Env> {
 
     // Espelho 100% em RAM no Durable Object (0 escritas SQLite por sync -> nunca estoura o free tier do Cloudflare!)
     // O openbot.db local/VPS é a fonte da verdade persistente e ressincroniza automaticamente via needFullSync.
+    if (body.finopsTelemetry && typeof body.finopsTelemetry === 'object') {
+      const org = this.readOrgState();
+      org.finopsTelemetry = {
+        ...(org.finopsTelemetry || {}),
+        ...body.finopsTelemetry,
+      };
+    }
     this.lastBridgeHash.set(nodeId, body.stateHash || String(now));
 
     const pendingCommands = readPendingCmds();
@@ -5121,6 +5352,36 @@ export class HiveHub extends DurableObject<Env> {
           });
         }
         ws.send(JSON.stringify({ type: 'bridge_ack_ok', commandId }));
+        return;
+      }
+      if (data.type === 'bridge_chain_result' && (tags.includes('bridge:local') || tags.includes('bridge:vps'))) {
+        const chainId = String(data.chainId || '');
+        const responseText = String(data.responseText || '').trim();
+        if (chainId && responseText) {
+          const res = await this.reportChainStageResult({
+            chainId,
+            stage: typeof data.stage === 'string' ? data.stage : undefined,
+            agentId: typeof data.agentId === 'string' ? data.agentId : undefined,
+            responseText,
+            decision: data.decision === 'aprovar' || data.decision === 'reprovar' ? data.decision : undefined,
+            deliveryId: typeof data.deliveryId === 'string' ? data.deliveryId : null,
+          });
+          ws.send(JSON.stringify({ type: 'bridge_chain_result_ok', ...res }));
+        }
+        return;
+      }
+      if (data.type === 'bridge_org_sync_ack' && (tags.includes('bridge:local') || tags.includes('bridge:vps'))) {
+        const hiveId = String(data.hiveId || '');
+        if (hiveId) {
+          await this.ackOrgHiveSync(
+            hiveId,
+            data.ok !== false,
+            typeof data.localPath === 'string' ? data.localPath : null,
+            typeof data.detail === 'string' ? data.detail : ''
+          );
+          ws.send(JSON.stringify({ type: 'bridge_org_sync_ack_ok', hiveId }));
+        }
+        return;
       }
     } catch {
       ws.send(JSON.stringify({ type: 'error', message: 'Mensagem WebSocket inválida.' }));

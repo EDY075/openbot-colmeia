@@ -2,9 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyChainReviewTransition,
+  buildAutonomousStagePrompt,
   createInitialOrgState,
   defaultFinOpsPolicy,
   HIVE_TEMPLATES,
+  parseAutonomousReviewVerdict,
   reconcileOrgWithAgents,
   recommendModelForChain,
 } from '../src/org-hierarchy.ts';
@@ -124,4 +126,105 @@ test('Cadeia de aprovação faz loop de reprovação (QA/CTO) e só libera para 
   assert.equal(chain.stage, 'aprovado_final');
   assert.equal(chain.status, 'aprovado_final');
   assert.equal(chain.history[chain.history.length - 1].action, 'entregue_dono');
+});
+
+test('Fase 2 (B1): parseAutonomousReviewVerdict interpreta entrega, aprovação e reprovação explícita', () => {
+  const exec = parseAutonomousReviewVerdict('execucao', 'Relatório pronto com testes passando.');
+  assert.equal(exec.decision, 'aprovar');
+  assert.equal(exec.deliverableText, 'Relatório pronto com testes passando.');
+
+  const rej = parseAutonomousReviewVerdict('revisao_squad', 'Encontrei falha de CSRF.\nVEREDITO: REPROVADO — corrigir validação de origem.');
+  assert.equal(rej.decision, 'reprovar');
+
+  const ok = parseAutonomousReviewVerdict('revisao_cto', 'Arquitetura e testes validados.\nVEREDITO: APROVADO');
+  assert.equal(ok.decision, 'aprovar');
+
+  const prompt = buildAutonomousStagePrompt(
+    {
+      id: 'chain-1',
+      title: 'Revisar login',
+      prompt: 'Validar cookies HttpOnly',
+      hiveId: 'blue-team',
+      hiveName: 'Blue Team · Defesa',
+      originTaskId: null,
+      stage: 'revisao_cto',
+      status: 'aguardando_revisao',
+      autonomous: true,
+      executorId: 'a1',
+      executorName: 'Dev',
+      squadLeadId: 'a2',
+      squadLeadName: 'QA',
+      ctoId: 'a3',
+      ctoName: 'CTO Blue',
+      bossId: 'a4',
+      bossName: 'Júnior',
+      finopsPlan: recommendModelForChain({ prompt: 'Validar cookies', hiveKind: 'blue', policy: defaultFinOpsPolicy() }),
+      reworkCount: 0,
+      deliverableText: 'Cookies HttpOnly + SameSite=Lax conferidos.',
+      ownerConfirmed: false,
+      history: [],
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    undefined,
+    undefined
+  );
+  assert.match(prompt, /VEREDITO: APROVADO/);
+  assert.match(prompt, /Cookies HttpOnly/);
+});
+
+test('Fase 2 (B3): Diretor FinOps faz failover automático quando provedor preferido está limitado ou sem cota', () => {
+  const policy = defaultFinOpsPolicy();
+  const telemetry = {
+    claude: {
+      provider: 'claude',
+      accountsCount: 1,
+      healthyAccounts: 1,
+      avgQuotaPct: 6,
+      measuredCostUsd24h: 1.2,
+      measuredTokens24h: 120000,
+      activeTurns: 1,
+      recentRateLimitErrors: 3,
+      status: 'limitado',
+      updatedAt: Date.now(),
+      source: 'test',
+    },
+    codex: {
+      provider: 'codex',
+      accountsCount: 8,
+      healthyAccounts: 8,
+      avgQuotaPct: 94,
+      measuredCostUsd24h: 0.4,
+      measuredTokens24h: 50000,
+      activeTurns: 0,
+      recentRateLimitErrors: 0,
+      status: 'saudavel',
+      updatedAt: Date.now(),
+      source: 'test',
+    },
+    gemini: {
+      provider: 'gemini',
+      accountsCount: 2,
+      healthyAccounts: 2,
+      avgQuotaPct: 80,
+      measuredCostUsd24h: 0.1,
+      measuredTokens24h: 20000,
+      activeTurns: 0,
+      recentRateLimitErrors: 0,
+      status: 'saudavel',
+      updatedAt: Date.now(),
+      source: 'test',
+    },
+  };
+  // Blue Team normalmente escolheria claude -> com claude em 6% (limitado), deve fazer failover para codex!
+  const plan = recommendModelForChain({
+    prompt: 'Auditar vulnerabilidade OWASP crítica no login',
+    hiveKind: 'blue',
+    policy,
+    telemetry,
+  });
+  assert.equal(plan.originalProvider, 'claude');
+  assert.equal(plan.provider, 'codex');
+  assert.equal(plan.failoverApplied, true);
+  assert.match(plan.rationale, /Failover automático FinOps/i);
 });

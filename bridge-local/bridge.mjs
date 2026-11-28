@@ -32,6 +32,8 @@ const OPENBOT_DATA_DIR = process.env.OPENBOT_DATA_DIR || path.join(os.homedir(),
 const OPENBOT_DB_PATH = process.env.OPENBOT_DB_PATH || path.join(OPENBOT_DATA_DIR, 'openbot.db');
 const SYNC_INTERVAL_MS = Math.max(5000, Number(process.env.SYNC_INTERVAL_MS || 15000));
 const INBOX_DIR = path.join(import.meta.dirname, 'inbox');
+const ORG_SYNC_DIR = path.join(OPENBOT_DATA_DIR, 'colmeia-org');
+const PENDING_CHAINS_FILE = path.join(INBOX_DIR, 'pending-chains.json');
 const EXEC_MODE = (process.env.BRIDGE_EXEC_MODE || 'inbox').toLowerCase(); // inbox | local-scripts | hook
 const COMMAND_HOOK = process.env.OPENBOT_COMMAND_HOOK || '';
 const OPENBOT_CLI_PATH =
@@ -51,6 +53,124 @@ let lastSentHash = '';
 let fastSyncUntil = 0;
 let lastAgentsActiveCount = 0;
 const processedCmds = new Set();
+
+// Estado persistente leve de cadeias autônomas aguardando conclusão do turno no OpenBot (B1)
+const pendingAutonomousChains = new Map();
+try {
+  if (fs.existsSync(PENDING_CHAINS_FILE)) {
+    const saved = JSON.parse(fs.readFileSync(PENDING_CHAINS_FILE, 'utf8'));
+    if (Array.isArray(saved)) {
+      for (const item of saved) {
+        if (item?.chainId && item?.agentId) pendingAutonomousChains.set(item.chainId, item);
+      }
+    }
+  }
+} catch {}
+
+function savePendingChains() {
+  try {
+    fs.writeFileSync(PENDING_CHAINS_FILE, JSON.stringify([...pendingAutonomousChains.values()], null, 2), 'utf8');
+  } catch {}
+}
+
+function slugifySafe(str) {
+  return String(str || 'item')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48) || 'item';
+}
+
+// B2: Materializa mini-colmeias, cargos, regras e comandos no diretório local do OpenBot (colmeia-org/) sem tocar em credenciais
+function syncOrgHiveLocally(payload) {
+  const hive = payload?.hive;
+  if (!hive?.id) throw new Error('Payload de mini-colmeia inválido.');
+  const hivesDir = path.join(ORG_SYNC_DIR, 'hives');
+  const agentsDir = path.join(ORG_SYNC_DIR, 'agents');
+  fs.mkdirSync(hivesDir, { recursive: true });
+  fs.mkdirSync(agentsDir, { recursive: true });
+
+  const hiveSlug = slugifySafe(hive.shortName || hive.name || hive.id);
+  const hiveFile = path.join(hivesDir, `${hiveSlug}-${slugifySafe(hive.id)}.json`);
+  const record = {
+    id: hive.id,
+    name: hive.name,
+    shortName: hive.shortName,
+    kind: hive.kind,
+    accent: hive.accent,
+    mission: hive.mission,
+    rules: Array.isArray(hive.rules) ? hive.rules : [],
+    members: Array.isArray(payload.members) ? payload.members : [],
+    links: Array.isArray(payload.links) ? payload.links : [],
+    finopsPolicy: payload.finopsPolicy || null,
+    syncedAt: new Date().toISOString(),
+  };
+  fs.writeFileSync(hiveFile, JSON.stringify(record, null, 2), 'utf8');
+
+  for (const m of record.members) {
+    const aSlug = slugifySafe(m.name || m.id);
+    const mdPath = path.join(agentsDir, `${hiveSlug}-${aSlug}.md`);
+    const rulesMd = (m.rules || []).length ? m.rules.map((r) => `- ${r}`).join('\n') : '- Seguir padrão da mini-colmeia.';
+    const cmdsMd = (m.commands || []).length
+      ? m.commands.map((c) => `- **${c.label}**: ${c.prompt}`).join('\n')
+      : '- Sem comandos rápidos customizados.';
+    const md = `# ${m.name}\n\n- **Mini-Colmeia**: ${hive.name} (\`${hive.id}\`)\n- **Cargo**: ${m.role} (\`${m.rank}\`)\n- **Reporta para**: ${m.reportsToName || 'Dono / Boss Supremo'}\n- **Modelo sugerido**: \`${m.provider}/${m.model}\` (esforço: \`${m.effort}\`)\n- **Portão de aprovação**: ${m.approvalGate || 'Revisão da cadeia'}\n\n## Regras do cargo\n${rulesMd}\n\n## Comandos rápidos\n${cmdsMd}\n`;
+    fs.writeFileSync(mdPath, md, 'utf8');
+  }
+
+  // Atualiza catálogo consolidado index.json
+  const indexPath = path.join(ORG_SYNC_DIR, 'index.json');
+  let index = { updatedAt: new Date().toISOString(), hives: {} };
+  try {
+    if (fs.existsSync(indexPath)) index = JSON.parse(fs.readFileSync(indexPath, 'utf8'));
+  } catch {}
+  if (!index.hives || typeof index.hives !== 'object') index.hives = {};
+  index.updatedAt = new Date().toISOString();
+  index.hives[hive.id] = {
+    name: hive.name,
+    shortName: hive.shortName,
+    file: path.relative(ORG_SYNC_DIR, hiveFile),
+    membersCount: record.members.length,
+    syncedAt: record.syncedAt,
+  };
+  fs.writeFileSync(indexPath, JSON.stringify(index, null, 2), 'utf8');
+  return { localPath: hiveFile, membersCount: record.members.length };
+}
+
+async function sendOrgSyncAck(hiveId, ok, localPath, detail) {
+  if (wsReady && ws && ws.readyState === 1) {
+    try {
+      ws.send(JSON.stringify({ type: 'bridge_org_sync_ack', hiveId, ok, localPath, detail }));
+      return;
+    } catch {}
+  }
+  await fetch(`${HIVE_URL}/api/bridge/org-sync-ack`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${HIVE_BRIDGE_TOKEN}` },
+    body: JSON.stringify({ hiveId, ok, localPath, detail }),
+  }).catch(() => {});
+}
+
+async function sendChainStageResult(payload) {
+  if (wsReady && ws && ws.readyState === 1) {
+    try {
+      ws.send(JSON.stringify({ type: 'bridge_chain_result', ...payload }));
+      return true;
+    } catch {}
+  }
+  try {
+    const res = await fetch(`${HIVE_URL}/api/bridge/chain-result`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${HIVE_BRIDGE_TOKEN}` },
+      body: JSON.stringify(payload),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
 
 function runOpenBotCli(args, stdinText = null, timeoutMs = 45_000) {
   return new Promise((resolve) => {
@@ -460,6 +580,54 @@ function readOpenBotLocalState() {
     } catch {}
 
     const lockExists = fs.existsSync(path.join(OPENBOT_DATA_DIR, 'lockfile'));
+
+    // B3: Telemetria real de cotas/saúde por provedor (codex, gemini, claude) — sem ler tokens ou segredos!
+    const nowTs = Date.now();
+    const dayAgo = nowTs - 24 * 60 * 60 * 1000;
+    const finopsTelemetry = {};
+    const providers = ['codex', 'gemini', 'claude'];
+    for (const prov of providers) {
+      const provAccounts = accounts.filter((a) => a.provider === prov);
+      const provAgents = agents.filter((a) => a.provider === prov);
+      const activeTurns = provAgents.filter((a) => a.status === 'em_andamento').length;
+      const measuredTokens24h = provAgents.reduce((s, a) => s + Number(a.measuredTokensIn || 0) + Number(a.measuredTokensOut || 0), 0);
+      const measuredCostUsd24h = Number(provAgents.reduce((s, a) => s + Number(a.measuredCostUsd || 0), 0).toFixed(4));
+      const provAgentIds = new Set(provAgents.map((a) => a.id));
+      const recentRateLimitErrors = queueItems.filter(
+        (q) =>
+          provAgentIds.has(q.agentId) &&
+          q.createdAt >= dayAgo &&
+          q.error &&
+          /429|rate.?limit|quota|limit|exhausted|capacity/i.test(String(q.error))
+      ).length;
+      const healthyAccounts = provAccounts.filter((a) => a.status === 'ativa').length;
+      const baseQuota = provAccounts.length
+        ? Math.round(provAccounts.reduce((s, a) => s + Number(a.quotaPct || 90), 0) / provAccounts.length)
+        : 0;
+      const avgQuotaPct = Math.max(0, Math.min(100, baseQuota - recentRateLimitErrors * 28));
+      const status =
+        provAccounts.length === 0 || healthyAccounts === 0
+          ? 'indisponivel'
+          : avgQuotaPct <= 10 || recentRateLimitErrors >= 3
+            ? 'limitado'
+            : avgQuotaPct <= 35 || recentRateLimitErrors >= 1
+              ? 'atencao'
+              : 'saudavel';
+      finopsTelemetry[prov] = {
+        provider: prov,
+        accountsCount: provAccounts.length,
+        healthyAccounts,
+        avgQuotaPct,
+        measuredCostUsd24h,
+        measuredTokens24h,
+        activeTurns,
+        recentRateLimitErrors,
+        status,
+        updatedAt: nowTs,
+        source: 'openbot.db + openbot-provider-accounts-v1.json',
+      };
+    }
+
     return {
       openbotActive: lockExists || agents.length > 0,
       agents,
@@ -468,6 +636,7 @@ function readOpenBotLocalState() {
       queueItems,
       materials: materials.slice(0, 60),
       agentComms,
+      finopsTelemetry,
       capabilities: {
         chat: true,
         nativeQueue: true,
@@ -511,11 +680,29 @@ async function handleCommands(commands) {
     fs.writeFileSync(file, JSON.stringify(cmd, null, 2), 'utf8');
     console.log(`[bridge-local] Comando (${cmd.kind}) gravado no spool -> ${path.basename(file)}`);
 
+    // B2: Sincronia bidirecional de Mini-Colmeias/cargos/regras -> grava no diretório colmeia-org do OpenBot local!
+    if (cmd.kind === 'sync_org_hive') {
+      try {
+        const synced = syncOrgHiveLocally(cmd.payload || {});
+        const hiveId = cmd.payload?.hive?.id || '';
+        const detail = `Sincronizado no OpenBot local (${synced.membersCount} cargos) em ${path.basename(synced.localPath)}.`;
+        console.log(`[bridge-local] B2 Mini-Colmeia sincronizada -> ${synced.localPath}`);
+        if (hiveId) await sendOrgSyncAck(hiveId, true, synced.localPath, detail);
+        await sendAck(cmd.id, 'executado', detail, {});
+      } catch (err) {
+        const hiveId = cmd.payload?.hive?.id || '';
+        const errMsg = err instanceof Error ? err.message : String(err);
+        if (hiveId) await sendOrgSyncAck(hiveId, false, null, errMsg);
+        await sendAck(cmd.id, 'erro', errMsg, {});
+      }
+      continue;
+    }
+
     // Modo oficial Local scripts: entrega de verdade ao OpenBot.exe via openbot-cli.mjs
     if (EXEC_MODE === 'local-scripts' && OPENBOT_CLI_PATH) {
       const p = cmd.payload || {};
       if (cmd.kind === 'dispatch_task' || cmd.kind === 'agent_message' || cmd.kind === 'trigger_correction') {
-        const targetAgent = p.executorId || p.toAgentId || p.correctorId || p.orchestratorId;
+        const targetAgent = p.executorId || p.toAgentId || p.correctorId || p.orchestratorId || p.agentId;
         const promptText = String(p.prompt || p.summary || p.note || '').trim();
         const idemKey = String(p.idempotencyKey || cmd.idempotencyKey || cmd.id);
         if (targetAgent && targetAgent !== 'ALL' && promptText) {
@@ -528,6 +715,18 @@ async function handleCommands(commands) {
             null;
           if (cliRes.ok) {
             fastSyncUntil = Date.now() + 90_000;
+            // B1: Se faz parte de uma Cadeia Autônoma, registra para detectar resposta final e avançar o fluxo!
+            if (p.chainId && p.autonomous) {
+              pendingAutonomousChains.set(String(p.chainId), {
+                chainId: String(p.chainId),
+                stage: String(p.chainStage || 'execucao'),
+                agentId: String(targetAgent),
+                deliveryId: deliveryId || `cli:${idemKey}`,
+                startedAt: Date.now() - 1000,
+              });
+              savePendingChains();
+              console.log(`[bridge-local] B1 Cadeia autônoma registrada: ${p.chainId} (${p.chainStage}) -> ${targetAgent}`);
+            }
             await sendAck(
               cmd.id,
               'executado',
@@ -609,7 +808,7 @@ function buildPayload() {
     nodeId: 'local',
     hostName: os.hostname(),
     openbotActive: local.openbotActive,
-    version: '2.1.0',
+    version: '2.2.0',
     capabilities: local.capabilities,
     agents: local.agents,
     accounts: local.accounts,
@@ -617,13 +816,55 @@ function buildPayload() {
     queueItems: local.queueItems,
     materials: local.materials,
     agentComms: local.agentComms || [],
+    finopsTelemetry: local.finopsTelemetry || {},
   };
   const hash = crypto.createHash('sha256').update(JSON.stringify(body)).digest('hex').slice(0, 24);
   return { ...body, stateHash: hash };
 }
 
+// B1: Detecta respostas concluídas no OpenBot para cadeias autônomas e envia de volta à Colmeia Office
+async function checkPendingAutonomousChains(fullState) {
+  if (pendingAutonomousChains.size === 0) return;
+  const agentsById = new Map((fullState.agents || []).map((a) => [a.id, a]));
+  const convs = fullState.conversations || [];
+  let changed = false;
+
+  for (const [chainId, entry] of [...pendingAutonomousChains.entries()]) {
+    // Expira acompanhamento órfão após 30 minutos
+    if (Date.now() - Number(entry.startedAt || 0) > 30 * 60 * 1000) {
+      pendingAutonomousChains.delete(chainId);
+      changed = true;
+      continue;
+    }
+    const ag = agentsById.get(entry.agentId);
+    if (ag && ag.status === 'em_andamento') continue; // ainda rodando o turno no OpenBot
+
+    const reply = convs
+      .filter((c) => c.agentId === entry.agentId && c.author === 'assistant' && Number(c.createdAt || 0) >= Number(entry.startedAt || 0))
+      .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0))[0];
+
+    if (reply && reply.text && reply.text.trim()) {
+      console.log(`[bridge-local] B1 Resposta detectada para cadeia ${chainId} (${entry.stage}) -> enviando à Colmeia Office`);
+      const ok = await sendChainStageResult({
+        chainId,
+        stage: entry.stage,
+        agentId: entry.agentId,
+        responseText: reply.text.trim(),
+        deliveryId: entry.deliveryId || null,
+      });
+      if (ok) {
+        pendingAutonomousChains.delete(chainId);
+        fastSyncUntil = Date.now() + 90_000;
+        changed = true;
+      }
+    }
+  }
+  if (changed) savePendingChains();
+}
+
 async function syncOnce(forceFull = false) {
   const full = buildPayload();
+  await checkPendingAutonomousChains(full);
   const unchanged = !forceFull && lastSentHash && lastSentHash === full.stateHash;
   const payload = unchanged
     ? { nodeId: 'local', heartbeat: true, hostName: full.hostName, openbotActive: full.openbotActive }
@@ -716,7 +957,7 @@ await syncOnce();
 
 // Loop adaptativo: 3s quando há turno ativo ou comando recente; SYNC_INTERVAL_MS (15s) em repouso
 async function scheduleNextSync() {
-  const anyActive = lastAgentsActiveCount > 0 || Date.now() < fastSyncUntil;
+  const anyActive = lastAgentsActiveCount > 0 || pendingAutonomousChains.size > 0 || Date.now() < fastSyncUntil;
   const delay = anyActive ? 3000 : SYNC_INTERVAL_MS;
   setTimeout(async () => {
     try {

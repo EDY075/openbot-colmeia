@@ -280,6 +280,12 @@ export function createDemoSandboxSnapshot() {
       links,
       profiles,
       finops: { mode: 'equilibrado', autoEscalateOnReject: true, preferEconomyForSimple: true, maxEffortForSecurityAndPR: true, directorAgentId: 'demo-fin-cto' },
+      finopsTelemetry: {
+        codex: { provider: 'codex', accountsCount: 8, healthyAccounts: 8, avgQuotaPct: 92, measuredCostUsd24h: 0.084, measuredTokens24h: 48200, activeTurns: 2, recentRateLimitErrors: 0, status: 'saudavel', updatedAt: now, source: 'demo-sandbox' },
+        gemini: { provider: 'gemini', accountsCount: 2, healthyAccounts: 2, avgQuotaPct: 88, measuredCostUsd24h: 0.032, measuredTokens24h: 26800, activeTurns: 1, recentRateLimitErrors: 0, status: 'saudavel', updatedAt: now, source: 'demo-sandbox' },
+        claude: { provider: 'claude', accountsCount: 1, healthyAccounts: 1, avgQuotaPct: 76, measuredCostUsd24h: 0.024, measuredTokens24h: 8400, activeTurns: 1, recentRateLimitErrors: 0, status: 'saudavel', updatedAt: now, source: 'demo-sandbox' },
+      },
+      lastFailover: null,
       chains,
       templates: [
         {

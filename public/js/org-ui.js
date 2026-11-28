@@ -167,8 +167,12 @@ export function createOrgController(ctx) {
           <article class="harness-task-card chain-card ${c.status === 'retrabalho' ? 'is-rework' : isFinal ? 'is-final' : ''}">
             <div class="task-head">
               <strong>${esc(c.title)}</strong>
-              <span class="badge ${isFinal ? 'ok' : c.status === 'retrabalho' ? 'err' : 'warn'}">
-                ${isFinal ? 'Aprovado Final' : c.status === 'retrabalho' ? `Retrabalho #${c.reworkCount}` : esc(c.hiveName)}
+              <span style="display:flex; gap:4px; align-items:center; flex-wrap:wrap;">
+                ${c.autonomous && !isFinal ? '<span class="badge cyan" title="Avanço automático entre estágios via Bridge Local">Autônomo</span>' : ''}
+                ${c.finopsPlan?.failoverApplied ? '<span class="badge warn" title="Failover automático aplicado pelo Diretor FinOps">Failover</span>' : ''}
+                <span class="badge ${isFinal ? 'ok' : c.status === 'retrabalho' ? 'err' : 'warn'}">
+                  ${isFinal ? 'Aprovado Final' : c.status === 'retrabalho' ? `Retrabalho #${c.reworkCount}` : esc(c.hiveName)}
+                </span>
               </span>
             </div>
             <div class="chain-stepper">${stepsHtml}</div>
@@ -432,7 +436,7 @@ export function createOrgController(ctx) {
       });
     }
 
-    // Sub-aba 3: Política do Diretor de Modelos & FinOps
+    // Sub-aba 3: Política do Diretor de Modelos & FinOps + Telemetria Real de Cotas (B3)
     const fin = org.finops;
     if (fin) {
       if ($('finops-mode')) $('finops-mode').value = fin.mode || 'equilibrado';
@@ -444,6 +448,47 @@ export function createOrgController(ctx) {
         selDir.innerHTML = getActiveAgents()
           .map((a) => `<option value="${esc(a.id)}" ${a.id === fin.directorAgentId ? 'selected' : ''}>${esc(nomeCurtoMapa(a.name))} · ${esc(a.role.slice(0, 32))}</option>`)
           .join('');
+      }
+    }
+
+    const telBox = $('finops-telemetry-box');
+    if (telBox) {
+      const tel = org.finopsTelemetry || {};
+      const entries = Object.values(tel).filter(Boolean);
+      if (!entries.length) {
+        telBox.innerHTML = `<div style="font-size:11px; color:var(--muted);">Aguardando primeiro ciclo de telemetria do Bridge Local (sem leitura de tokens/segredos).</div>`;
+      } else {
+        const provNames = { codex: 'ChatGPT / Codex', gemini: 'Gemini', claude: 'Claude' };
+        const statusCls = { saudavel: 'ok', atencao: 'warn', limitado: 'err', indisponivel: 'err' };
+        const statusLbl = { saudavel: 'Saudável', atencao: 'Atenção', limitado: 'Limitado · Failover', indisponivel: 'Indisponível' };
+        const lastFo = org.lastFailover
+          ? `<div style="font-size:10.5px; color:var(--gold); padding:6px 8px; border-radius:8px; background:rgba(255,209,102,.08); border:1px solid rgba(255,209,102,.25); margin-bottom:6px;">
+              <strong>Último failover FinOps:</strong> ${esc(org.lastFailover.fromProvider)} → ${esc(org.lastFailover.toProvider)} · ${esc(org.lastFailover.reason)}
+            </div>`
+          : '';
+        telBox.innerHTML =
+          lastFo +
+          entries
+            .map((t) => {
+              const pct = Math.max(0, Math.min(100, Number(t.avgQuotaPct || 0)));
+              const tokK = t.measuredTokens24h >= 1000 ? `${(t.measuredTokens24h / 1000).toFixed(1)}k tok` : `${t.measuredTokens24h || 0} tok`;
+              const barColor = pct <= 15 ? '#fb7185' : pct <= 40 ? '#fbbf24' : '#34d399';
+              return `
+                <div class="org-link-row" style="flex-direction:column; align-items:stretch; gap:4px; padding:8px;">
+                  <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                    <strong>${esc(provNames[t.provider] || t.provider)}</strong>
+                    <span class="badge ${statusCls[t.status] || 'warn'}">${esc(statusLbl[t.status] || t.status)} · ${pct}%</span>
+                  </div>
+                  <div style="height:6px; border-radius:999px; background:rgba(255,255,255,.08); overflow:hidden;">
+                    <div style="width:${pct}%; height:100%; background:${barColor};"></div>
+                  </div>
+                  <div style="font-size:10.5px; color:var(--muted); display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px;">
+                    <span>${t.healthyAccounts}/${t.accountsCount} contas ativas · ${t.activeTurns || 0} turno(s)</span>
+                    <span>${tokK} · US$${Number(t.measuredCostUsd24h || 0).toFixed(3)} · 429s: ${t.recentRateLimitErrors || 0}</span>
+                  </div>
+                </div>`;
+            })
+            .join('');
       }
     }
   }
@@ -707,6 +752,7 @@ export function createOrgController(ctx) {
             prompt,
             hiveId: $('chain-hive-select').value,
             dispatchToOpenBot: $('chain-dispatch-openbot').checked,
+            autonomous: $('chain-autonomous-mode') ? $('chain-autonomous-mode').checked : true,
           }),
         });
         if (res.snapshot) applySnapshot(res.snapshot);

@@ -320,6 +320,55 @@ export default {
       }
     }
 
+    if (pathname === '/api/bridge/chain-result' && request.method === 'POST') {
+      if (!(await requireBridgeAuth(request, env))) {
+        return jsonResponse({ error: 'Token do Bridge inválido ou ausente.' }, 401);
+      }
+      try {
+        const body = await readJsonBody<{
+          chainId?: string;
+          stage?: string;
+          agentId?: string;
+          responseText?: string;
+          decision?: 'aprovar' | 'reprovar';
+          deliveryId?: string | null;
+        }>(request);
+        if (!body.chainId || !body.responseText?.trim()) {
+          return jsonResponse({ error: 'chainId e responseText obrigatórios.' }, 400);
+        }
+        return jsonResponse(
+          await hub.reportChainStageResult({
+            chainId: body.chainId,
+            stage: body.stage,
+            agentId: body.agentId,
+            responseText: body.responseText,
+            decision: body.decision,
+            deliveryId: body.deliveryId,
+          })
+        );
+      } catch (err) {
+        return jsonResponse({ error: err instanceof Error ? err.message : 'Erro ao processar retorno da cadeia.' }, 400);
+      }
+    }
+
+    if (pathname === '/api/bridge/org-sync-ack' && request.method === 'POST') {
+      if (!(await requireBridgeAuth(request, env))) {
+        return jsonResponse({ error: 'Token do Bridge inválido ou ausente.' }, 401);
+      }
+      try {
+        const body = await readJsonBody<{
+          hiveId?: string;
+          ok?: boolean;
+          localPath?: string | null;
+          detail?: string;
+        }>(request);
+        if (!body.hiveId) return jsonResponse({ error: 'hiveId obrigatório.' }, 400);
+        return jsonResponse(await hub.ackOrgHiveSync(body.hiveId, body.ok !== false, body.localPath || null, body.detail || ''));
+      } catch (err) {
+        return jsonResponse({ error: err instanceof Error ? err.message : 'Erro ao confirmar sincronia da mini-colmeia.' }, 400);
+      }
+    }
+
     if (pathname === '/ws/bridge') {
       if (!(await requireBridgeAuth(request, env, true))) {
         return jsonResponse({ error: 'Token do Bridge inválido ou ausente.' }, 401);
@@ -515,6 +564,11 @@ export default {
         if (pathname === '/api/org/hives' && request.method === 'POST') {
           const body = await readJsonBody<Parameters<HiveHub['createMiniHive']>[0]>(request);
           return jsonResponse(await hub.createMiniHive(body), 201);
+        }
+
+        const orgHiveSyncMatch = pathname.match(/^\/api\/org\/hives\/([^/]+)\/sync-openbot$/);
+        if (orgHiveSyncMatch && request.method === 'POST') {
+          return jsonResponse(await hub.syncMiniHiveToOpenBot(decodeURIComponent(orgHiveSyncMatch[1])));
         }
 
         const orgHiveMatch = pathname.match(/^\/api\/org\/hives\/([^/]+)$/);

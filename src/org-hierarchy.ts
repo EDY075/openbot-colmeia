@@ -10,6 +10,13 @@ export type FinOpsMode = 'equilibrado' | 'economia' | 'velocidade' | 'max_qualid
 export type ApprovalStage = 'execucao' | 'revisao_squad' | 'revisao_cto' | 'revisao_boss' | 'aprovado_final';
 export type ApprovalChainStatus = 'em_andamento' | 'aguardando_revisao' | 'retrabalho' | 'aprovado_final';
 
+export interface OpenBotHiveSyncState {
+  status: 'pendente' | 'sincronizado' | 'erro';
+  syncedAt: number | null;
+  localPath?: string | null;
+  detail?: string;
+}
+
 export interface MiniHive {
   id: string;
   name: string;
@@ -22,6 +29,7 @@ export interface MiniHive {
   parentHiveId: string | null;
   mission: string;
   rules: string[];
+  openbotSync?: OpenBotHiveSyncState;
   createdAt: number;
 }
 
@@ -57,8 +65,31 @@ export interface FinOpsPolicy {
   directorAgentId: string | null;
 }
 
+export interface ProviderQuotaTelemetry {
+  provider: ProviderKind;
+  accountsCount: number;
+  healthyAccounts: number;
+  avgQuotaPct: number; // 0..100
+  measuredCostUsd24h: number;
+  measuredTokens24h: number;
+  activeTurns: number;
+  recentRateLimitErrors: number;
+  status: 'saudavel' | 'atencao' | 'limitado' | 'indisponivel';
+  updatedAt: number;
+  source: string;
+}
+
+export interface FinOpsFailoverEvent {
+  at: number;
+  fromProvider: ProviderKind;
+  toProvider: ProviderKind;
+  reason: string;
+}
+
 export interface FinOpsRecommendation {
   provider: ProviderKind;
+  originalProvider?: ProviderKind;
+  failoverApplied?: boolean;
   model: string;
   effort: EffortLevel;
   effortLabelPt: 'Baixo' | 'Médio' | 'Alto' | 'Max';
@@ -85,6 +116,9 @@ export interface ApprovalChainItem {
   originTaskId: string | null;
   stage: ApprovalStage;
   status: ApprovalChainStatus;
+  autonomous?: boolean;
+  maxAutoReworks?: number;
+  activeStageAgentId?: string | null;
   executorId: string | null;
   executorName: string;
   squadLeadId: string | null;
@@ -110,6 +144,8 @@ export interface OrgState {
   links: HiveLink[];
   profiles: Record<string, AgentOrgProfile>;
   finops: FinOpsPolicy;
+  finopsTelemetry?: Partial<Record<ProviderKind, ProviderQuotaTelemetry>>;
+  lastFailover?: FinOpsFailoverEvent | null;
   chains: ApprovalChainItem[];
 }
 
@@ -777,13 +813,14 @@ export function reconcileOrgWithAgents(org: OrgState, agents: AgentLite[]): OrgS
   return org;
 }
 
-// Motor do Diretor de Modelos & FinOps: escolhe modelo + esforço ideal considerando área, política e retrabalho!
+// Motor do Diretor de Modelos & FinOps: escolhe modelo + esforço ideal considerando área, política, retrabalho e telemetria real de cotas!
 export function recommendModelForChain(input: {
   prompt: string;
   hiveKind: MiniHiveKind;
   policy: FinOpsPolicy;
   reworkCount?: number;
   stage?: ApprovalStage;
+  telemetry?: Partial<Record<ProviderKind, ProviderQuotaTelemetry>>;
 }): FinOpsRecommendation {
   const text = (input.prompt || '').trim();
   const rework = Math.max(0, Number(input.reworkCount || 0));
@@ -794,6 +831,35 @@ export function recommendModelForChain(input: {
   let provider: ProviderKind = 'codex';
   if (isSecurity) provider = 'claude';
   else if (input.hiveKind === 'edit' || input.hiveKind === 'social' || input.hiveKind === 'education') provider = 'gemini';
+
+  const originalProvider: ProviderKind = provider;
+  let failoverApplied = false;
+  let failoverReason = '';
+
+  // Failover automático baseado na telemetria real de cotas/saúde vinda do Bridge!
+  const tel = input.telemetry;
+  if (tel && tel[provider]) {
+    const curTel = tel[provider]!;
+    const needsFailover =
+      curTel.status === 'indisponivel' ||
+      curTel.status === 'limitado' ||
+      curTel.healthyAccounts <= 0 ||
+      curTel.avgQuotaPct <= 10;
+    if (needsFailover) {
+      const order: ProviderKind[] = isSecurity ? ['claude', 'codex', 'gemini'] : ['codex', 'gemini', 'claude'];
+      const healthyCandidates = order
+        .filter((p) => p !== provider)
+        .map((p) => ({ p, t: tel[p] }))
+        .filter(({ t }) => !t || (t.status !== 'indisponivel' && t.status !== 'limitado' && t.healthyAccounts > 0 && t.avgQuotaPct > 10))
+        .sort((a, b) => (b.t?.avgQuotaPct ?? 80) - (a.t?.avgQuotaPct ?? 80));
+      if (healthyCandidates.length > 0) {
+        const chosen = healthyCandidates[0];
+        provider = chosen.p;
+        failoverApplied = true;
+        failoverReason = `Failover automático FinOps: ${originalProvider} estava ${curTel.status} (cota ${curTel.avgQuotaPct}%) → redirecionado para ${provider} (${chosen.t?.avgQuotaPct ?? 95}% livre).`;
+      }
+    }
+  }
 
   let effort: EffortLevel = 'medium';
   if (input.policy.mode === 'max_qualidade') {
@@ -838,9 +904,12 @@ export function recommendModelForChain(input: {
     isSecurity ? 'Área de segurança prioriza precisão e revisão rigorosa.' : isSimple ? 'Tarefa enxuta prioriza velocidade e economia.' : 'Equilíbrio entre velocidade e qualidade.',
   ];
   if (escalated) reasons.push(`Escalonado automaticamente após ${rework} reprovação(ões) na revisão.`);
+  if (failoverApplied && failoverReason) reasons.push(failoverReason);
 
   return {
     provider,
+    originalProvider,
+    failoverApplied,
     model,
     effort,
     effortLabelPt: LABELS[effort],
@@ -850,6 +919,80 @@ export function recommendModelForChain(input: {
   };
 }
 
+// Interpreta automaticamente a resposta real de um agente no OpenBot para avançar ou devolver a cadeia autônoma
+export function parseAutonomousReviewVerdict(
+  stage: ApprovalStage,
+  responseText: string
+): { decision: 'aprovar' | 'reprovar'; note: string; deliverableText?: string } {
+  const clean = String(responseText || '').trim();
+  if (stage === 'execucao') {
+    return {
+      decision: 'aprovar',
+      note: clean ? clean.slice(0, 320) : 'Execução concluída pelo agente e encaminhada para revisão.',
+      deliverableText: clean,
+    };
+  }
+  const explicitReject =
+    /(?:^|\n)\s*(?:\[?veredito\]?\s*:\s*)?(?:reprovad[oa]|rejeitad[oa]|bloquead[oa]|solicitar\s+ajustes|devolver)\b/i.test(clean) ||
+    /veredito\s*:\s*reprovad/i.test(clean);
+  const explicitApprove =
+    /(?:^|\n)\s*(?:\[?veredito\]?\s*:\s*)?(?:aprovad[oa]|aceit[oa]|liberado|ok\s+para\s+avan[çc]ar)\b/i.test(clean) ||
+    /veredito\s*:\s*aprovad/i.test(clean);
+
+  const decision: 'aprovar' | 'reprovar' = explicitReject && !explicitApprove ? 'reprovar' : 'aprovar';
+  return {
+    decision,
+    note: clean.slice(0, 420) || (decision === 'aprovar' ? 'Aprovado automaticamente na revisão.' : 'Ajustes solicitados na revisão.'),
+  };
+}
+
+// Monta o prompt estruturado de cada etapa da cadeia autônoma para o Bridge executar no OpenBot
+export function buildAutonomousStagePrompt(
+  chain: ApprovalChainItem,
+  hive: MiniHive | undefined,
+  profile: AgentOrgProfile | undefined
+): string {
+  const rulesBlock = profile?.rules?.length ? `\nRegras do seu cargo:\n- ${profile.rules.join('\n- ')}` : '';
+  const gateBlock = profile?.approvalGate ? `\nCritério de aprovação: ${profile.approvalGate}` : '';
+  const reworkBlock =
+    chain.reworkCount > 0 && chain.history.length
+      ? `\nRetrabalho #${chain.reworkCount} — último parecer:\n${chain.history[chain.history.length - 1].note}`
+      : '';
+
+  if (chain.stage === 'execucao') {
+    return `[Colmeia Office · Cadeia Autônoma ${chain.id} · Etapa: EXECUÇÃO]
+Mini-Colmeia: ${hive?.name || chain.hiveName}
+Modelo FinOps sugerido: ${chain.finopsPlan.model} (${chain.finopsPlan.effortLabelPt})${rulesBlock}${gateBlock}${reworkBlock}
+
+Demanda:
+${chain.prompt}
+
+Entregue o resultado pronto e objetivo para revisão do Squad/PR.`;
+  }
+
+  const roleTitle =
+    chain.stage === 'revisao_squad'
+      ? 'REVISÃO DE SQUAD / PR'
+      : chain.stage === 'revisao_cto'
+        ? 'REVISÃO DO CTO DE ÁREA'
+        : 'VALIDAÇÃO FINAL DO BOSS SUPREMO';
+
+  return `[Colmeia Office · Cadeia Autônoma ${chain.id} · Etapa: ${roleTitle}]
+Mini-Colmeia: ${hive?.name || chain.hiveName}
+Título: ${chain.title}${rulesBlock}${gateBlock}
+
+Pedido original:
+${chain.prompt}
+
+Entrega produzida até agora:
+${chain.deliverableText || '(Sem texto prévio — revise o histórico da demanda)'}
+
+Avalie com rigor e encerre obrigatoriamente sua resposta com uma das linhas exatas:
+VEREDITO: APROVADO
+ou
+VEREDITO: REPROVADO — <motivo objetivo para correção>`;
+}
+
 // Calcula próxima transição da Cadeia de Aprovação (Especialista -> Líder/PR -> CTO -> Boss Supremo -> Dono)
 export function applyChainReviewTransition(
   chain: ApprovalChainItem,
@@ -857,7 +1000,8 @@ export function applyChainReviewTransition(
   note: string,
   policy: FinOpsPolicy,
   hiveKind: MiniHiveKind,
-  now = Date.now()
+  now = Date.now(),
+  telemetry?: Partial<Record<ProviderKind, ProviderQuotaTelemetry>>
 ): { updated: ApprovalChainItem; beam: { fromId: string | null; toId: string | null; kind: 'delegacao' | 'correcao' | 'resposta' } } {
   const c: ApprovalChainItem = { ...chain, history: [...chain.history], updatedAt: now };
   const cleanNote = note.trim();
@@ -871,6 +1015,7 @@ export function applyChainReviewTransition(
       policy,
       reworkCount: c.reworkCount,
       stage: c.stage,
+      telemetry,
     });
 
     if (c.stage === 'revisao_boss') {

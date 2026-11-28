@@ -1450,6 +1450,13 @@
           </label>
           <button class="btn primary sm" type="submit" style="margin-top:8px;">Salvar política FinOps</button>
         </form>
+        <div class="card" style="margin-top:10px;">
+          <h4>Telemetria Real de Cotas &amp; Failover (Bridge)</h4>
+          <p style="margin:0 0 8px; font-size:11px; color:var(--muted);">
+            Leitura em tempo real das contas e limites reportados pelo Bridge Local (sem expor tokens). Quando um provedor fica limitado (&le; 10%), o Diretor FinOps faz failover automático.
+          </p>
+          <div id="finops-telemetry-box" class="org-list"></div>
+        </div>
       </div>
     </div>
   </div>
@@ -1508,6 +1515,10 @@
       <label class="chk-row">
         <input id="chain-dispatch-openbot" type="checkbox" checked>
         <span>Despachar também para execução real no OpenBot (quando houver agente com Local scripts)</span>
+      </label>
+      <label class="chk-row">
+        <input id="chain-autonomous-mode" type="checkbox" checked>
+        <span>Execução 100% autônoma no Bridge (Executor &rarr; Squad &rarr; CTO &rarr; Boss até a Caixa de Entregas)</span>
       </label>
       <div style="display:flex; gap:8px; justify-content:flex-end;">
         <button id="btn-cancel-new-chain" class="btn sm" type="button">Cancelar</button>
