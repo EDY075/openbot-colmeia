@@ -3031,7 +3031,7 @@ export class HiveHub extends DurableObject<Env> {
         ? 'instagram'
         : generateId('hive');
     const anchor: [number, number] =
-      id === 'instagram' ? [7, -6] : pickNextCustomHiveAnchor(org.hives);
+      id === 'instagram' ? [6, -5] : pickNextCustomHiveAnchor(org.hives);
     const parentHiveId = input.parentHiveId === null ? null : input.parentHiveId || 'conselho';
     const hive: MiniHive = {
       id,
@@ -4501,11 +4501,19 @@ export class HiveHub extends DurableObject<Env> {
       else a.cellIndex = Math.min(MAX_HIVE_CELLS - 1, ci++);
     }
 
-    // Marca agentes reais ausentes desta leitura como offline em RAM
+    // Marca agentes reais ausentes desta leitura como offline em RAM (preserva agentes gerenciados pela Colmeia Office enquanto o Bridge estiver ativo)
     for (const [id, prev] of this.liveAgents.entries()) {
       if (prev.originKind === 'real' && prev.source === nodeId && !seenIds.has(id)) {
-        prev.online = false;
-        prev.status = 'offline';
+        const isColmeiaManaged =
+          prev.externalId === prev.id && /Colmeia Office/i.test(prev.activitySource || '');
+        if (isColmeiaManaged) {
+          prev.online = true;
+          if (prev.status === 'offline') prev.status = 'ocioso';
+          prev.lastSeenAt = now;
+        } else {
+          prev.online = false;
+          prev.status = 'offline';
+        }
       }
     }
 

@@ -1,6 +1,6 @@
 // Service Worker leve (network-first) para permitir instalação PWA sem travar atualizações.
 // Nunca intercepta /api/* nem /ws/* para garantir estado 100% em tempo real.
-const CACHE_NAME = 'colmeia-office-shell-v20261128b';
+const CACHE_NAME = 'colmeia-office-shell-v20261128c';
 
 self.addEventListener('install', () => {
   self.skipWaiting();

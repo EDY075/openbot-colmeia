@@ -2,11 +2,11 @@
 // Mapa 3D horizontal com robôs interativos, coroa transferível, estados reais,
 // Arquivados/Função mista, Recompensas + Upgrades 3D, Aprendizado separado, Fluxo ao vivo e Chat real.
 
-import { Colmeia3D, PALETA, nomeCurtoMapa } from './colmeia3d.js?v=20261127k';
+import { Colmeia3D, PALETA, nomeCurtoMapa } from './colmeia3d.js?v=20261128c';
 import { RobotPreview3D } from './robot-preview.js';
 import { BackgroundEngine, BG_THEMES } from './bg-engine.js';
-import { createOrgController } from './org-ui.js?v=20261127f';
-import { createDemoSandboxSnapshot } from './demo-sandbox.js?v=20261127m';
+import { createOrgController } from './org-ui.js?v=20261128c';
+import { createDemoSandboxSnapshot } from './demo-sandbox.js?v=20261128c';
 
 const $ = (id) => document.getElementById(id);
 const PREFS_KEY = 'colmeia_office_visual_prefs_v2';

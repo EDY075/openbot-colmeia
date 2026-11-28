@@ -312,7 +312,7 @@ export const RANK_LABELS_PT: Record<OrgRank, string> = {
   specialist: 'Especialista',
 };
 
-export const CURRENT_ANCHOR_VERSION = 4;
+export const CURRENT_ANCHOR_VERSION = 5;
 
 export const DEFAULT_HIVES: MiniHive[] = [
   {
@@ -339,7 +339,7 @@ export const DEFAULT_HIVES: MiniHive[] = [
     kind: 'dev',
     accent: '#38bdf8',
     paletteIdx: 6,
-    anchor: [-7, 2],
+    anchor: [-8, 3],
     leaderAgentId: null,
     parentHiveId: 'conselho',
     mission: 'Arquitetura, desenvolvimento frontend/backend, integrações e revisão rigorosa de PRs e testes.',
@@ -356,7 +356,7 @@ export const DEFAULT_HIVES: MiniHive[] = [
     kind: 'blue',
     accent: '#22d3ee',
     paletteIdx: 3,
-    anchor: [6, -2],
+    anchor: [8, -2],
     leaderAgentId: null,
     parentHiveId: 'conselho',
     mission: 'Hardening, auditoria OWASP/LGPD, proteção de credenciais, correção defensiva e monitoramento contínuo.',
@@ -373,7 +373,7 @@ export const DEFAULT_HIVES: MiniHive[] = [
     kind: 'red',
     accent: '#f43f5e',
     paletteIdx: 1,
-    anchor: [5, 2],
+    anchor: [5, 3],
     leaderAgentId: null,
     parentHiveId: 'conselho',
     mission: 'Testes ofensivos controlados em laboratórios e alvos autorizados, modelagem de ameaças e prova de conceito defensiva.',
@@ -390,7 +390,7 @@ export const DEFAULT_HIVES: MiniHive[] = [
     kind: 'edit',
     accent: '#fb923c',
     paletteIdx: 5,
-    anchor: [-3, -4],
+    anchor: [-5, -3],
     leaderAgentId: null,
     parentHiveId: 'conselho',
     mission: 'Roteiros, decupagem, cortes dinâmicos, mixagem de áudio, motion e capas de alto clique.',
@@ -424,7 +424,7 @@ export const DEFAULT_HIVES: MiniHive[] = [
     kind: 'ops',
     accent: '#f59e0b',
     paletteIdx: 2,
-    anchor: [2, -5],
+    anchor: [0, -5],
     leaderAgentId: null,
     parentHiveId: 'conselho',
     mission: 'Orquestrar modelos de IA, nível de esforço, economia de tokens, velocidade de produção e escalonamento automático em retrabalhos.',
@@ -932,6 +932,8 @@ export function reconcileOrgWithAgents(org: OrgState, agents: AgentLite[]): OrgS
           h.shortName = def.shortName;
           h.mission = def.mission;
         }
+      } else if (h.id === 'instagram') {
+        h.anchor = [6, -5];
       }
     }
     if (!org.hives.some((h) => h.id === 'finops')) {

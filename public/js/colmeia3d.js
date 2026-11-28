@@ -77,13 +77,13 @@ const LOCAL_CLUSTER_OFFSETS = [
 const RANK_SORT_ORDER = { boss: 0, cto: 1, finops: 2, lead: 3, specialist: 4 };
 const PREFERRED_HIVE_ANCHORS = {
   conselho: [0, 0],
-  dev: [-7, 2],
-  'blue-team': [6, -2],
+  dev: [-8, 3],
+  'blue-team': [8, -2],
   'red-team': [5, 3],
-  edicao: [-4, -4],
+  edicao: [-5, -3],
   social: [-2, 5],
-  finops: [2, -5],
-  instagram: [7, -6],
+  finops: [0, -5],
+  instagram: [6, -5],
 };
 
 export const PALETA = [
@@ -1454,10 +1454,10 @@ export class Colmeia3D {
       c.add(p);
       const x = p.dot(this.DIREITA);
       const y = p.dot(this.CIMA);
-      x0 = Math.min(x0, x - MEIA);
-      x1 = Math.max(x1, x + MEIA);
-      y0 = Math.min(y0, y - RAIO);
-      y1 = Math.max(y1, y + RAIO);
+      x0 = Math.min(x0, x - MEIA - 0.55);
+      x1 = Math.max(x1, x + MEIA + 0.55);
+      y0 = Math.min(y0, y - RAIO - 1.25);
+      y1 = Math.max(y1, y + RAIO + 1.45);
     }
     if (!cs.length) return;
     c.divideScalar(cs.length);
@@ -1723,7 +1723,7 @@ export class Colmeia3D {
 
   _hasActiveAgentsOrFx() {
     if (this.feixes.length > 0 || this.fogos.length > 0 || this.dragState) return true;
-    if (Math.abs(this.alvoZoom - this.zoom) > 0.002 || this.alvoCentro.distanceToSquared(this.centro) > 0.001) return true;
+    if (this.cameraAnim?.vivo) return true;
     for (const ag of this.agentes.values()) {
       if (ag.data && ['trabalhando', 'em_andamento', 'pensando', 'preparando_resposta', 'corrigindo'].includes(ag.data.status)) {
         return true;
