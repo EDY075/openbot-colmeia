@@ -46,16 +46,6 @@ export const BG_THEMES = {
   },
 };
 
-export const BG_MODES = [
-  { id: 'aurora', label: 'Aurora Cósmica' },
-  { id: 'hexgrid', label: 'Colmeia Viva' },
-  { id: 'starfield', label: 'Campo Estelar' },
-  { id: 'cybergrid', label: 'Grade Tática' },
-  { id: 'waves', label: 'Ondas de Fluxo' },
-  { id: 'mesh', label: 'Gradiente Líquido' },
-  { id: 'static', label: 'Estático Puro' },
-];
-
 export class BackgroundEngine {
   constructor(canvas) {
     this.canvas = canvas;
