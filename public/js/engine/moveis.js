@@ -233,27 +233,6 @@ export function caneca(cor = M.terracota) {
   const alca = new THREE.Mesh(new THREE.TorusGeometry(.022, .007, 6, 12, Math.PI), cor); alca.rotation.z = -Math.PI / 2; alca.position.set(.036, .038, 0);
   g.add(c, f, cafe, alca); return sombras(g, true, false);
 }
-export function relogio() {
-  const g = new THREE.Group(), corpo = caixaR(.2, .085, .07, .02, M.escuro); corpo.position.y = .0425; g.add(corpo);
-  const cv = tela(160, 56), tx = texCanvas(cv);
-  const vis = new THREE.Mesh(new THREE.PlaneGeometry(.17, .06), new THREE.MeshBasicMaterial({ map: tx })); vis.position.set(0, .044, .0355); g.add(vis);
-  const SEG = { 0: 'abcdef', 1: 'bc', 2: 'abged', 3: 'abgcd', 4: 'fgbc', 5: 'afgcd', 6: 'afgedc', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg' };
-  function digito(c, n, x, y, w, h) {
-    const e = 5, s = SEG[n]; c.lineCap = 'round'; c.lineWidth = e;
-    const L = { a: [x, y, x + w, y], b: [x + w, y, x + w, y + h / 2], c: [x + w, y + h / 2, x + w, y + h], d: [x, y + h, x + w, y + h], e: [x, y + h / 2, x, y + h], f: [x, y, x, y + h / 2], g: [x, y + h / 2, x + w, y + h / 2] };
-    for (const k of 'abcdefg') { c.strokeStyle = s.includes(k) ? '#ffcf9a' : 'rgba(255,200,150,.07)'; const [x0, y0, x1, y1] = L[k]; c.beginPath(); c.moveTo(x0 + (x1 > x0 ? 3 : 0), y0 + (y1 > y0 ? 3 : 0)); c.lineTo(x1 - (x1 > x0 ? 3 : 0), y1 - (y1 > y0 ? 3 : 0)); c.stroke(); }
-  }
-  let ultimo = '';
-  const o = { g: sombras(g), update(agora) {
-    const hh = agora.getHours(), mm = agora.getMinutes(), s = `${hh}:${mm}:${agora.getSeconds() % 2}`; if (s === ultimo) return; ultimo = s;
-    const c = cv.getContext('2d'); c.fillStyle = '#17141a'; c.fillRect(0, 0, 160, 56);
-    [Math.floor(hh / 10), hh % 10, Math.floor(mm / 10), mm % 10].forEach((d, i) => digito(c, d, 14 + i * 32 + (i > 1 ? 14 : 0), 12, 20, 32));
-    if (agora.getSeconds() % 2 === 0) { c.fillStyle = '#ffcf9a'; c.beginPath(); c.arc(80, 21, 3, 0, 7); c.arc(80, 36, 3, 0, 7); c.fill(); }
-    tx.needsUpdate = true;
-  } };
-  vis.castShadow = false; return o;
-}
-
 const BOX_UNIT = new THREE.BoxGeometry(1, 1, 1);
 const PLANE_UNIT = new THREE.PlaneGeometry(1, 1);
 
@@ -321,36 +300,6 @@ export function vasinho(rnd, cor = M.creme) {
   return sombras(g);
 }
 
-// painel perfurado (fica na parede lateral; frente em +x no espaço do grupo da parede)
-export function painelPerfurado() {
-  const g = new THREE.Group(), L = 1.3, A = .95, placa = caixaR(L, A, .024, .012, mat(0xf4ebdf, .7)); placa.position.z = .03; g.add(placa);
-  for (const [x, y] of [[-L / 2 + .08, A / 2 - .08], [L / 2 - .08, A / 2 - .08], [-L / 2 + .08, -A / 2 + .08], [L / 2 - .08, -A / 2 + .08]]) { const e = new THREE.Mesh(new THREE.CylinderGeometry(.012, .012, .03, 8), M.branco); e.rotation.x = Math.PI / 2; e.position.set(x, y, .015); g.add(e); }
-  const nx = 19, ny = 13, furos = new THREE.InstancedMesh(new THREE.CircleGeometry(.0085, 10), new THREE.MeshBasicMaterial({ color: 0x8a6f5f }), nx * ny), m4 = new THREE.Matrix4();
-  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { m4.makeTranslation((i - (nx - 1) / 2) * .064, (j - (ny - 1) / 2) * .064, .0425); furos.setMatrixAt(j * nx + i, m4); }
-  furos.userData.semAO = true; g.add(furos);
-  const pino = (x, y, c = .07) => { const p = new THREE.Mesh(new THREE.CylinderGeometry(.007, .007, c, 8), M.madeira); p.rotation.x = Math.PI / 2; p.position.set(x, y, .042 + c / 2); g.add(p); return p; };
-  // prateleirinha com vaso e caneca
-  const pr = caixaR(.34, .018, .12, .006, M.madeira); pr.position.set(-.38, .16, .1); g.add(pr);
-  const rnd = semente(21), v = vasinho(rnd, M.terracota); v.scale.setScalar(.8); v.position.set(-.46, .17, .1); g.add(v);
-  const cn = caneca(M.creme); cn.position.set(-.29, .17, .1); g.add(cn);
-  // fones pendurados
-  const fones = new THREE.Group(); const arco = new THREE.Mesh(new THREE.TorusGeometry(.085, .011, 8, 22, Math.PI), M.cinza); fones.add(arco);
-  for (const s of [-1, 1]) { const c = new THREE.Mesh(new THREE.CylinderGeometry(.042, .042, .03, 16), M.creme); c.rotation.z = Math.PI / 2; c.position.set(s * .085, -.02, 0); const e = new THREE.Mesh(new THREE.CylinderGeometry(.034, .034, .014, 16), M.cinza); e.rotation.z = Math.PI / 2; e.position.set(s * .068, -.02, 0); fones.add(c, e); }
-  fones.position.set(.22, .12, .085); g.add(fones); pino(.22, .21, .09);
-  // porta-canetas
-  const pc = caixaR(.11, .11, .06, .012, M.creme); pc.position.set(.47, .2, .075); g.add(pc);
-  [[-.025, M.terracota], [0, M.escuro], [.025, M.salvia]].forEach(([dx, mm], i) => { const c = new THREE.Mesh(new THREE.CylinderGeometry(.006, .006, .13, 6), mm); c.position.set(.47 + dx, .28, .078); c.rotation.z = (i - 1) * .12; g.add(c); });
-  // bilhetes
-  [[-.44, -.22, 0xf4c26b, .06], [-.3, -.2, 0xe9805a, -.05], [-.37, -.34, 0xf2e3cf, .02]].forEach(([x, y, c, r]) => { const b = new THREE.Mesh(new THREE.BoxGeometry(.105, .105, .003), mat(c, .9)); b.position.set(x, y, .045); b.rotation.z = r; g.add(b); });
-  // bandeja com caixinhas
-  const bj = caixaR(.36, .07, .09, .01, M.creme); bj.position.set(.3, -.26, .085); g.add(bj);
-  [[.2, M.terracota], [.29, M.madeira], [.39, M.salvia]].forEach(([x, mm]) => { const b = new THREE.Mesh(new THREE.BoxGeometry(.07, .08, .05), mm); b.position.set(x, -.215, .085); g.add(b); });
-  // régua/tesoura simbólicas
-  const rg = new THREE.Mesh(new THREE.BoxGeometry(.03, .3, .005), M.madeira); rg.position.set(0, -.22, .05); rg.rotation.z = .08; g.add(rg); pino(0, -.06, .03);
-  sombras(g); furos.castShadow = false; furos.receiveShadow = false;
-  const raiz = new THREE.Group(); g.rotation.y = Math.PI / 2; raiz.add(g); return raiz;
-}
-
 // quadro abstrato original (geometrias unitárias + pool de materiais → instanciável via Lotes!)
 export function quadro(rnd, w = .5, h = .62, lotes = null) {
   const g = new THREE.Group();
@@ -368,20 +317,6 @@ export function brilho(cor, w, h) {
   m.userData.semAO = true; return m;
 }
 
-// ---------- subagentes: mesinha, banquinho e monitor pequeno ----------
-export function mesinha() {
-  const g = new THREE.Group(), t = caixaR(.78, .03, .42, .012, M.madeira); t.position.y = .5; g.add(t);
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(.014, .012, .49, 8), M.branco); p.position.set(sx * .33, .245, sz * .16); g.add(p); }
-  return sombras(g);
-}
-export function banquinho() {
-  const g = new THREE.Group(), a = new THREE.Mesh(new THREE.CylinderGeometry(.13, .13, .045, 20), M.creme); a.position.y = .31;
-  const al = new THREE.Mesh(new THREE.CylinderGeometry(.118, .118, .02, 20), M.terracota); al.position.y = .342;
-  const h = new THREE.Mesh(new THREE.CylinderGeometry(.018, .018, .28, 8), M.metal); h.position.y = .15;
-  const b = new THREE.Mesh(new THREE.CylinderGeometry(.12, .14, .02, 20), M.cinza); b.position.y = .01;
-  g.add(a, al, h, b); return sombras(g);
-}
-
 // ---------- área comum ----------
 export function tapete(w, d) {
   const key = `${w}x${d}`;
@@ -392,13 +327,6 @@ export function tapete(w, d) {
   }
   const m = new THREE.Mesh(geo, getMatTapete()); m.position.y = .007; m.castShadow = false; m.receiveShadow = true; return m;
 }
-export function balcao(w = 1.5) {
-  const g = new THREE.Group(), c = caixaR(w, .82, .5, .015, M.creme); c.position.set(0, .43, 0); g.add(c);
-  const t = caixaR(w + .05, .04, .56, .012, M.madeira); t.position.set(0, .86, .01); g.add(t);
-  const rod = new THREE.Mesh(new THREE.BoxGeometry(w - .06, .08, .44), M.cinza); rod.position.set(0, .04, -.01); g.add(rod);
-  for (let i = 0; i < 3; i++) { const x = (i - 1) * (w / 3); const p = new THREE.Mesh(new THREE.BoxGeometry(.012, .1, .012), M.metal); p.position.set(x + w / 6 - .05, .6, .255); g.add(p); if (i) { const f = new THREE.Mesh(new THREE.BoxGeometry(.004, .7, .004), M.cinza); f.position.set(x - w / 6, .45, .251); g.add(f); } }
-  return sombras(g);
-}
 export function luminariaChao(lotes = null) {
   const g = new THREE.Group();
   const b = new THREE.Mesh(GEO_LUM_BASE, M.cinza); b.position.y = .0125; b.castShadow = false; b.receiveShadow = true;
@@ -408,26 +336,4 @@ export function luminariaChao(lotes = null) {
   g.add(lotes ? lotes.adiciona(b) : b, lotes ? lotes.adiciona(h) : h, c);
   g.userData.cupula = mC;
   return g;
-}
-export function mesaRedonda() {
-  const g = new THREE.Group(), t = new THREE.Mesh(new THREE.CylinderGeometry(.42, .42, .035, 36), M.madeira); t.position.y = .45;
-  const h = new THREE.Mesh(new THREE.CylinderGeometry(.03, .03, .43, 10), M.branco); h.position.y = .22;
-  const b = new THREE.Mesh(new THREE.CylinderGeometry(.22, .24, .02, 24), M.branco); b.position.y = .01;
-  g.add(t, h, b); const cn = caneca(M.creme); cn.position.set(.12, .468, .05); g.add(cn);
-  const lv = livros(2, semente(9), true); lv.position.set(-.12, .468, -.05); g.add(lv);
-  return sombras(g);
-}
-// divisória de vidro ao longo de +x, com montantes
-export function vidro(comp, alt = 1.85) {
-  const g = new THREE.Group();
-  const pano = new THREE.Mesh(new THREE.BoxGeometry(comp - .04, alt - .1, .012), new THREE.MeshStandardMaterial({ color: 0xd5ecf0, roughness: .08, metalness: 0, transparent: true, opacity: .2, depthWrite: false }));
-  pano.position.set(comp / 2, alt / 2, 0); pano.userData.semAO = true; pano.renderOrder = 2; g.add(pano);
-  const mQ = M.branco, barra = (w, h, x, y) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, .04), mQ); b.position.set(x, y, 0); b.castShadow = true; b.receiveShadow = true; g.add(b); };
-  barra(comp, .05, comp / 2, alt - .025); barra(comp, .06, comp / 2, .03); barra(.045, alt, .0225, alt / 2); barra(.045, alt, comp - .0225, alt / 2);
-  const n = Math.round(comp / 1.25); for (let i = 1; i < n; i++) barra(.03, alt, comp * i / n, alt / 2);
-  return g;
-}
-export function placa(texto) {
-  const cv = tela(320, 72, (c) => { c.fillStyle = '#fff7ee'; rr(c, 0, 0, 320, 72, 20); c.fill(); c.fillStyle = '#d9643a'; c.beginPath(); c.arc(38, 36, 11, 0, 7); c.fill(); c.fillStyle = '#3b2a2a'; c.font = '600 30px "Avenir Next", "Helvetica Neue", Arial, sans-serif'; c.textBaseline = 'middle'; c.fillText(texto, 62, 38); });
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(.8, .18), new THREE.MeshBasicMaterial({ map: texCanvas(cv), transparent: true, side: THREE.DoubleSide })); m.userData.semAO = true; m.renderOrder = 3; return m;
 }
