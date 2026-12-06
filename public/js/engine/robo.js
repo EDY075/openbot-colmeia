@@ -532,5 +532,3 @@ export class Robo {
     this.olhos.position.y = amort(this.olhos.position.y, 0.152 + olharY * 0.02, 6, dt);
   }
 }
-
-export const ALT_EM_PE = 0.33;
