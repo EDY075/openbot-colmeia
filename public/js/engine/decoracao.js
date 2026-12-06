@@ -2,7 +2,6 @@
 export const PAREDE = { FUNDO: 'fundo', LATERAL: 'lateral' };
 export const TAMANHO_SALA = 2.8;
 export const LETREIRO = { largura: 2.4, altura: .6, margemTopo: .42 };
-export const ALTURA_PRATELEIRA = .3;
 export const DECORACOES = [
   {
     tapete: { w: 1.9, d: 1.35, z: 1.25, rot: 0 }, luminaria: false,
