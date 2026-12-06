@@ -319,14 +319,6 @@ export interface HiveTemplateSpec {
   }>;
 }
 
-export const RANK_LABELS_PT: Record<OrgRank, string> = {
-  boss: 'Boss Supremo',
-  finops: 'Diretor Modelos & FinOps',
-  cto: 'CTO / Diretor de Área',
-  lead: 'Líder de Squad / PR Review',
-  specialist: 'Especialista',
-};
-
 export const CURRENT_ANCHOR_VERSION = 6;
 
 export const DEFAULT_HIVES: MiniHive[] = [
