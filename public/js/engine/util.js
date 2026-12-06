@@ -46,7 +46,6 @@ export function passoAnims(dt) {
   }
   return mudou;
 }
-export const espera = (s) => new Promise((r) => anim({ dur: s, done: r }));
 export const tween = (dur, ease, update, delay = 0) => new Promise((r) => anim({ dur, ease, update, delay, done: r }));
 
 // ---------- canvas ----------
